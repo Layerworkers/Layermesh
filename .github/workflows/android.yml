@@ -23,11 +23,18 @@ jobs:
         run: |
           python3 -c "import re,pathlib; s=pathlib.Path('app/src/main/assets/index.html').read_text(); pathlib.Path('/tmp/farmmanager.js').write_text('\\n'.join(re.findall(r'<script(?:[^>]*)>(.*?)</script>',s,re.S)))"
           node --check /tmp/farmmanager.js
-      - run: gradle :app:assembleDebug --no-daemon --stacktrace
-      - run: cp app/build/outputs/apk/debug/app-debug.apk FarmManager-v0.6.apk
+      - name: Test device management and ACE UI
+        run: node tests/printer-ui.cjs
+      - name: Cache debug signing key for future updates
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: farmmanager-android-debug-signing-v1
+      - run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+      - run: cp app/build/outputs/apk/debug/app-debug.apk FarmManager-v0.7.apk
       - uses: actions/upload-artifact@v4
         with:
           name: FarmManager-APK
-          path: FarmManager-v0.6.apk
+          path: FarmManager-v0.7.apk
           if-no-files-found: error
           retention-days: 30

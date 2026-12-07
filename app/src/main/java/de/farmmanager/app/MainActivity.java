@@ -15,11 +15,11 @@ import java.util.*;
 
 public class MainActivity extends Activity {
  static final String HOME="file:///android_asset/index.html";
- WebView web, printWeb; NfcAdapter nfc; volatile String writeId; volatile boolean reading;
+ WebView web, printWeb; android.widget.FrameLayout overlayRoot; String cameraId=""; static final int SCAN=44; NfcAdapter nfc; volatile String writeId; volatile boolean reading;
  ValueCallback<Uri[]> chooser; byte[] pendingExport; static final int PICK=42,SAVE=43;
  CloudReader cloud; boolean busy; int generation;
  @Override public void onCreate(Bundle b){
-  super.onCreate(b);web=new WebView(this);setContentView(web);
+  super.onCreate(b);overlayRoot=new android.widget.FrameLayout(this);web=new WebView(this);overlayRoot.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));setContentView(overlayRoot);
   WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   web.setWebViewClient(new WebViewClient(){
    @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return !HOME.equals(r.getUrl().toString());}
@@ -39,8 +39,8 @@ public class MainActivity extends Activity {
    StringBuilder h=new StringBuilder();for(byte b:tag.getId())h.append(String.format(Locale.ROOT,"%02X",b&255));scanned(value,h.toString());}
  }catch(Exception e){notice("NFC fehlgeschlagen: "+e.getMessage());}finally{runOnUiThread(this::stopNfc);}}
  @Override protected void onPause(){foreground=false;cloudTimer.removeCallbacks(poll);stopNfc();if(cameraViewer!=null)cameraViewer.dismiss();super.onPause();}
- @Override public void onBackPressed(){js("if(document.querySelector('dialog').open){document.querySelector('dialog').close()}else{go('dashboard')}");}
- @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);IntentResult q=IntentIntegrator.parseActivityResult(requestCode,resultCode,data);if(q!=null){if(q.getContents()!=null)scanned(q.getContents(),"");return;}if(requestCode==PICK&&chooser!=null){chooser.onReceiveValue(resultCode==RESULT_OK&&data!=null&&data.getData()!=null?new Uri[]{data.getData()}:null);chooser=null;}if(requestCode==SAVE){byte[] b=pendingExport;pendingExport=null;if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null&&b!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException();out.write(b);notice("Datei gespeichert.");}catch(Exception e){notice("Datei konnte nicht gespeichert werden.");}}}}
+ @Override public void onBackPressed(){if(cameraViewer!=null){if(!cameraViewer.back())cameraViewer.dismiss();return;}js("if(document.querySelector('dialog').open){document.querySelector('dialog').close()}else{go('dashboard')}");}
+ @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(requestCode==SCAN){if(resultCode==RESULT_OK&&data!=null){String result=data.getStringExtra("code");if(result!=null&&!result.isEmpty())scanned(result,"");}else if(data!=null&&data.getStringExtra("error")!=null)notice(data.getStringExtra("error"));return;}IntentResult q=IntentIntegrator.parseActivityResult(requestCode,resultCode,data);if(q!=null){if(q.getContents()!=null)scanned(q.getContents(),"");return;}if(requestCode==PICK&&chooser!=null){chooser.onReceiveValue(resultCode==RESULT_OK&&data!=null&&data.getData()!=null?new Uri[]{data.getData()}:null);chooser=null;}if(requestCode==SAVE){byte[] b=pendingExport;pendingExport=null;if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null&&b!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException();out.write(b);notice("Datei gespeichert.");}catch(Exception e){notice("Datei konnte nicht gespeichert werden.");}}}}
  void external(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){notice("Keine geeignete App verfügbar.");}}
  void official(){try{Intent i=getPackageManager().getLaunchIntentForPackage("ac.cloud.com");if(i!=null){startActivity(i);return;}}catch(Exception ignored){}external("https://play.google.com/store/apps/details?id=ac.cloud.com");}
  android.widget.EditText field(android.widget.LinearLayout box,String hint,boolean secret){android.widget.EditText e=new android.widget.EditText(this);e.setHint(hint);e.setSingleLine(true);e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(secret?android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));e.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);box.addView(e);return e;}
@@ -87,9 +87,18 @@ public class MainActivity extends Activity {
   if(cloud==null){notice("Zuerst Anycubic Cloud verbinden.");loginCloud();return;}
   if(id==null||!id.matches("[0-9]{1,19}")){notice("Drucker zuerst aus der Cloud übernehmen.");return;}
   if(cameraViewer!=null)cameraViewer.dismiss();CloudReader c=cloud;int g=generation;
-  CloudCameraViewer viewer=new CloudCameraViewer(this,"Anycubic",()->cameraViewer=null);cameraViewer=viewer;
+  cameraId=id;
+  CloudCameraViewer viewer=new CloudCameraViewer(this,overlayRoot,"Anycubic",()->{cameraViewer=null;cameraId="";js("cameraClosed("+JSONObject.quote(id)+")");});cameraViewer=viewer;
   new Thread(()->{try{JSONObject session=c.openCamera(id);runOnUiThread(()->{if(g==generation&&viewer.active())viewer.start(session);});}
    catch(Exception e){String msg=e instanceof IOException?e.getMessage():"Kamerasitzung konnte nicht angefordert werden.";runOnUiThread(()->viewer.error(msg==null?"Keine Kamera-Sitzung.":msg));}},"FarmCamera").start();
+ }
+ private boolean lightBusy;
+ private void light(String id,boolean on){
+  if(cloud==null){notice("Zuerst Anycubic Cloud verbinden.");return;}
+  if(lightBusy){notice("Bitte vorherigen Lichtbefehl abwarten.");return;}
+  CloudReader c=cloud;int g=generation;lightBusy=true;
+  new Thread(()->{try{c.setLight(id,on);runOnUiThread(()->{lightBusy=false;if(g==generation)notice("Lichtbefehl "+(on?"Ein":"Aus")+" gesendet. Rückmeldung vom Drucker nicht verfügbar.");});}
+   catch(Exception e){runOnUiThread(()->{lightBusy=false;if(g==generation)notice("Lichtbefehl fehlgeschlagen oder vom Modell nicht unterstützt.");});}},"FarmLight").start();
  }
  @Override protected void onResume(){super.onResume();foreground=true;scheduleCloud();}
  @Override protected void onDestroy(){foreground=false;cloudTimer.removeCallbacksAndMessages(null);generation++;if(cameraViewer!=null)cameraViewer.dismiss();if(loginDialog!=null)loginDialog.dismiss();super.onDestroy();}
@@ -97,6 +106,13 @@ public class MainActivity extends Activity {
  public class Bridge{
  @JavascriptInterface public void loginCloud(){runOnUiThread(MainActivity.this::loginCloud);}
  @JavascriptInterface public void cloudCamera(String id){runOnUiThread(()->MainActivity.this.cloudCamera(id));}
+ @JavascriptInterface public void closeCloudCamera(){runOnUiThread(()->{if(cameraViewer!=null)cameraViewer.dismiss();});}
+ @JavascriptInterface public void positionCamera(String id,double x,double y,double w,double h,double scale,boolean show){runOnUiThread(()->{
+  if(cameraViewer==null||!cameraId.equals(id)||!Double.isFinite(scale)||scale<0.5||scale>8)return;
+  if(!Double.isFinite(x)||!Double.isFinite(y)||!Double.isFinite(w)||!Double.isFinite(h)||w<0||h<0||w>3000||h>3000||Math.abs(x)>10000||Math.abs(y)>10000)return;
+  cameraViewer.position((int)Math.round(x*scale),(int)Math.round(y*scale),(int)Math.round(w*scale),(int)Math.round(h*scale),show);
+ });}
+ @JavascriptInterface public void setPrinterLight(String id,boolean on){runOnUiThread(()->light(id,on));}
  @JavascriptInterface public void configureCloud(){runOnUiThread(MainActivity.this::configure);}
  @JavascriptInterface public void refreshCloud(){runOnUiThread(()->refresh(false));}
  @JavascriptInterface public void disconnectCloud(){runOnUiThread(()->{generation++;busy=false;cloud=null;cloudTimer.removeCallbacks(poll);if(cameraViewer!=null)cameraViewer.dismiss();android.webkit.CookieManager.getInstance().removeAllCookies(null);android.webkit.WebStorage.getInstance().deleteOrigin("https://cloud-universe.anycubic.com");android.webkit.WebStorage.getInstance().deleteOrigin("https://uc.makeronline.com");js("cloudDisconnected()");});}
@@ -106,7 +122,7 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void readNfc(){runOnUiThread(()->arm(null));}
  @JavascriptInterface public void writeNfc(String id){if(id==null||!id.matches("FM-[0-9]+"))return;runOnUiThread(()->new AlertDialog.Builder(MainActivity.this).setTitle("NFC beschreiben").setMessage("Nur eigenen Tag verwenden. Vorhandene Daten werden überschrieben. "+id).setNegativeButton("Abbrechen",null).setPositiveButton("Weiter",(d,w)->arm(id)).show());}
  @JavascriptInterface public void stopNfc(){runOnUiThread(MainActivity.this::stopNfc);}
- @JavascriptInterface public void scanQr(){runOnUiThread(()->{try{new IntentIntegrator(MainActivity.this).setDesiredBarcodeFormats(IntentIntegrator.ALL_CODE_TYPES).setPrompt("Filament-Code scannen").setBeepEnabled(false).setOrientationLocked(false).initiateScan();}catch(Exception e){notice("Kamera nicht verfügbar.");}});}
+ @JavascriptInterface public void scanQr(){runOnUiThread(()->{try{if(cameraViewer!=null)cameraViewer.dismiss();startActivityForResult(new Intent(MainActivity.this,ScannerActivity.class),SCAN);}catch(Exception e){notice("Kamera konnte nicht geöffnet werden.");}});}
  @JavascriptInterface public void printLabels(String h){if(h==null||h.length()>5000000)return;runOnUiThread(()->{try{printWeb=new WebView(MainActivity.this);printWeb.getSettings().setJavaScriptEnabled(false);printWeb.getSettings().setBlockNetworkLoads(true);printWeb.getSettings().setAllowFileAccess(false);printWeb.getSettings().setAllowContentAccess(false);printWeb.setWebViewClient(new WebViewClient(){boolean done;@Override public void onPageFinished(WebView v,String u){if(done)return;done=true;PrintManager p=(PrintManager)getSystemService(PRINT_SERVICE);p.print("FarmManager Etiketten",v.createPrintDocumentAdapter("FarmManager Etiketten"),null);}});printWeb.loadDataWithBaseURL(null,h,"text/html","UTF-8",null);}catch(Exception e){notice("Druckdienst nicht verfügbar.");}});}
  @JavascriptInterface public void saveFile(String name,String value,String type){if(name==null||value==null||value.length()>5000000||!name.matches("[a-zA-Z0-9_.-]{1,100}"))return;runOnUiThread(()->{pendingExport=value.getBytes(StandardCharsets.UTF_8);try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("image/svg+xml".equals(type)?type:"application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,name),SAVE);}catch(Exception e){pendingExport=null;notice("Datei-Dialog nicht verfügbar.");}});}
  }
