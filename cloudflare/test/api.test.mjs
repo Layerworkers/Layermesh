@@ -73,3 +73,25 @@ test('only initial administrator, forged admin flag, private tickets, no setup r
  assert.equal((await r('login','POST',{loginKey:a.loginKey})).status,401);
  assert.equal((await r('me','GET',undefined,rotated.session)).admin,true);
 });
+
+test('registration, password credentials and administrator preservation',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ let proof='a'.repeat(64),other='b'.repeat(64);
+ const b=await r('register','POST',{name:'New',username:'New.User',verifier:proof,admin:true});
+ assert.equal(b.status,201);assert.equal(b.user.admin,false);assert.equal((await r('farms','GET',undefined,b.session)).farms.length,1);
+ assert.equal((await r('register','POST',{name:'Dup',username:'new.user',verifier:proof})).status,409);
+ assert.equal((await r('password-login','POST',{username:'NEW.USER',verifier:proof})).status,200);
+ assert.equal((await r('password-login','POST',{username:'new.user',verifier:other})).status,401);
+ assert.equal((await r('admin/dashboard','GET',undefined,b.session)).status,403);
+ assert.equal((await r('link-credentials','POST',{username:'admin',verifier:other,loginKey:b.loginKey},a.session)).status,401);
+ const linked=await r('link-credentials','POST',{username:'admin',verifier:other,loginKey:a.loginKey},a.session);
+ assert.equal(linked.status,200);assert.equal(linked.user.admin,true);
+ assert.equal((await r('me','GET',undefined,a.session)).status,401);
+ assert.equal((await r('password-login','POST',{username:'admin',verifier:other})).user.admin,true);
+ assert.equal((await r('login','POST',{loginKey:a.loginKey})).user.admin,true);
+ const invite=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},linked.session);
+ const c=await r('register','POST',{name:'Friend',username:'friend',verifier:other,invite:invite.invite});
+ assert.equal(c.status,201);assert.equal((await r('farms','GET',undefined,c.session)).farms[0].id,a.farm.id);
+ assert.equal((await r('register','POST',{name:'Again',username:'again',verifier:other,invite:invite.invite})).status,400);
+});

@@ -64,6 +64,45 @@ async function setup(req,env){
  ]);}catch(e){if(await one(db,'SELECT id FROM setup WHERE id=1'))fail(409,'Bereits eingerichtet.');throw e;}
  return json({loginKey,farm:{id:fid,name:farmName},...await issue(db,{id:uid,name,admin:1})},201);
 }
+
+const credentialsDDL = "CREATE TABLE IF NOT EXISTS credentials (username TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE, salt TEXT NOT NULL, verifier_hash TEXT NOT NULL)";
+function username(v){if(typeof v!=='string'||!/^[a-zA-Z0-9._-]{3,32}$/.test(v))fail(400,'Benutzername: 3–32 Buchstaben, Zahlen, Punkte, _ oder -');return v.toLowerCase();}
+function verifier(v){if(typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v))fail(400,'Anmeldedaten ungültig.');return v;}
+async function storeVerifier(v,salt){return hash('layermesh:verifier:v1:'+salt+':'+v);}
+async function registerAccount(req,db){
+ const v=await body(req),name=text(v.name,64,'Name'),login=username(v.username),proof=verifier(v.verifier),t=now();
+ await db.prepare(credentialsDDL).run();
+ if(await one(db,'SELECT username FROM credentials WHERE username=?',login))fail(409,'Benutzername nicht verfügbar.');
+ const uid=crypto.randomUUID(),recovery=random('fmkey_'),salt=random('salt_'),fid=crypto.randomUUID();
+ let writes=[stmt(db,'INSERT INTO users(id,name,key_hash,admin,created_at) VALUES(?,?,?,0,?)',uid,name,await hash(recovery),t),stmt(db,'INSERT INTO credentials(username,user_id,salt,verifier_hash) VALUES(?,?,?,?)',login,uid,salt,await storeVerifier(proof,salt))];
+ if(v.invite){
+   const inv=await hash(key(v.invite,'fmi_'));let i=await one(db,'SELECT farm_id,role FROM invites WHERE hash=? AND used_by IS NULL AND expires_at>?',inv,t);
+   if(!i)fail(400,'Einladung ungültig oder abgelaufen.');
+   writes.push(stmt(db,'INSERT INTO members(farm_id,user_id,role) VALUES((SELECT farm_id FROM invites WHERE hash=? AND used_by IS NULL AND expires_at>?),?,?)',inv,t,uid,i.role),stmt(db,'UPDATE invites SET used_by=? WHERE hash=? AND used_by IS NULL AND expires_at>?',uid,inv,t));
+ }else{
+   writes.push(stmt(db,'INSERT INTO farms(id,name,created_at) VALUES(?,?,?)',fid,'Meine Farm',t),stmt(db,"INSERT INTO members(farm_id,user_id,role) VALUES(?,?,'owner')",fid,uid));
+ }
+ try{await db.batch(writes);}catch(e){if(await one(db,'SELECT username FROM credentials WHERE username=?',login))fail(409,'Benutzername nicht verfügbar.');throw e;}
+ return json({loginKey:recovery,...await issue(db,{id:uid,name,admin:0})},201);
+}
+async function passwordLogin(req,db){
+ const v=await body(req),login=username(v.username),proof=verifier(v.verifier);
+ const u=await one(db,'SELECT u.id,u.name,c.salt,c.verifier_hash,CASE WHEN u.id=(SELECT user_id FROM setup WHERE id=1) THEN 1 ELSE 0 END AS admin FROM credentials c JOIN users u ON u.id=c.user_id WHERE c.username=?',login).catch(()=>null);
+ const digest=await storeVerifier(proof,u?.salt||'dummy');
+ if(!await equal(digest,u?.verifier_hash||'0'.repeat(64))||!u)fail(401,'Anmeldedaten ungültig.');
+ return json(await issue(db,u));
+}
+async function linkCredentials(req,db,user){
+ const v=await body(req),login=username(v.username),proof=verifier(v.verifier),recovery=await hash(key(v.loginKey,'fmkey_'));
+ if(!await one(db,'SELECT id FROM users WHERE id=? AND key_hash=?',user.id,recovery))fail(401,'Wiederherstellungsschlüssel erforderlich.');
+ await db.prepare(credentialsDDL).run();
+ const other=await one(db,'SELECT user_id FROM credentials WHERE username=?',login);
+ if(other&&other.user_id!==user.id)fail(409,'Benutzername nicht verfügbar.');
+ const salt=random('salt_'),digest=await storeVerifier(proof,salt);
+ try{await db.batch([stmt(db,'DELETE FROM credentials WHERE user_id=?',user.id),stmt(db,'INSERT INTO credentials(username,user_id,salt,verifier_hash) VALUES(?,?,?,?)',login,user.id,salt,digest),stmt(db,'DELETE FROM sessions WHERE user_id=?',user.id)]);}catch(e){if(await one(db,'SELECT username FROM credentials WHERE username=?',login))fail(409,'Benutzername nicht verfügbar.');throw e;}
+ return json(await issue(db,user));
+}
+
 async function login(req,db){
  const v=await body(req),secret=key(v.loginKey,'fmkey_');
  const user=await one(db,'SELECT id,name,CASE WHEN id=(SELECT user_id FROM setup WHERE id=1) THEN 1 ELSE 0 END AS admin FROM users WHERE key_hash=?',await hash(secret));
@@ -219,13 +258,16 @@ async function handle(req,env){
  if(method==='POST'&&url.pathname==='/v1/setup')return setup(req,env);
  // Do not run costly DDL on normal public requests.
  if(!await one(db,'SELECT id FROM setup WHERE id=1').catch(()=>null))fail(503,'Dienst noch nicht eingerichtet.');
- if(method==='POST'&&['/v1/login','/v1/join'].includes(url.pathname)&&env.AUTH_LIMIT&&!(await env.AUTH_LIMIT.limit({key:req.headers.get('CF-Connecting-IP')||'unknown'})).success)fail(429,'Zu viele Anmeldeversuche. Bitte später erneut versuchen.');
+ if(method==='POST'&&['/v1/login','/v1/join','/v1/register','/v1/password-login','/v1/link-credentials'].includes(url.pathname)&&env.AUTH_LIMIT&&!(await env.AUTH_LIMIT.limit({key:req.headers.get('CF-Connecting-IP')||'unknown'})).success)fail(429,'Zu viele Anmeldeversuche. Bitte später erneut versuchen.');
+ if(method==='POST'&&url.pathname==='/v1/register')return registerAccount(req,db);
+ if(method==='POST'&&url.pathname==='/v1/password-login')return passwordLogin(req,db);
  if(method==='POST'&&url.pathname==='/v1/login')return login(req,db);
  if(method==='POST'&&url.pathname==='/v1/join')return join(req,db);
  if(method==='GET'&&url.pathname==='/v1/tutorials')return tutorials(req,db,null,p);
  if(p[0]!=='v1')fail(404,'Nicht gefunden.');
  const user=await auth(req,db);
  if(env.USER_LIMIT&&!(await env.USER_LIMIT.limit({key:user.id})).success)fail(429,'Zu viele Anfragen. Bitte später erneut versuchen.');
+ if(method==='POST'&&url.pathname==='/v1/link-credentials')return linkCredentials(req,db,user);
  if(method==='GET'&&url.pathname==='/v1/me')return json({id:user.id,name:user.name,admin:!!user.admin});
  if(method==='POST'&&url.pathname==='/v1/logout'){await exec(db,'DELETE FROM sessions WHERE hash=?',await hash(bearer(req)));return json({ok:true});}
  if(method==='POST'&&url.pathname==='/v1/rotate-key'){

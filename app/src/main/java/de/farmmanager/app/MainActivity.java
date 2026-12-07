@@ -200,7 +200,7 @@ public class MainActivity extends Activity {
         if(version==null||link==null||!link.startsWith("https://github.com/Layerworkers/LayerMesh/releases/tag/")){
           new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Kein öffentlich abrufbares Release gefunden. Private Testversionen sind unter GitHub Actions verfügbar.").setNegativeButton("Schließen",null).setPositiveButton("Testversionen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/actions")).show();return;
         }
-        if(isNewer(version,"1.0.2"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
+        if(isNewer(version,"1.0.3"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
         else notice("Layer Mesh ist auf dem aktuellen Release-Stand.");
       });
     },"FarmUpdates").start();
@@ -297,6 +297,17 @@ public class MainActivity extends Activity {
     JSONObject input=new JSONObject(payload);String path="",method="GET";JSONObject data=null;
     String token=secrets.get("layermesh_session");
     switch(action){
+     case "register":case "passwordLogin":case "linkCredentials":
+       path=action.equals("register")?"register":action.equals("passwordLogin")?"password-login":"link-credentials";
+       method="POST";data=new JSONObject();
+       String username=input.getString("username").toLowerCase(java.util.Locale.ROOT);
+       String password=input.getString("password");
+       if(!username.matches("[a-z0-9._-]{3,32}"))throw new IOException("Benutzername prüfen.");
+       if(password.length()<12||password.length()>128)throw new IOException("Passwort: 12 bis 128 Zeichen.");
+       data.put("username",username).put("verifier",meshPassword(username,password));
+       if(action.equals("register")){data.put("name",input.getString("name"));if(!input.optString("invite").isEmpty())data.put("invite",input.getString("invite"));}
+       if(action.equals("linkCredentials"))data.put("loginKey",input.getString("loginKey"));else token=null;
+       break;
      case "login":path="login";method="POST";data=input;token=null;break;
      case "join":path="join";method="POST";data=input;token=null;break;
      case "me":path="me";break;
@@ -324,10 +335,10 @@ public class MainActivity extends Activity {
      case "rotateKey":path="rotate-key";method="POST";data=new JSONObject().put("loginKey",input.getString("loginKey"));break;
      default:throw new IOException("Unbekannte Aktion.");
     }
-    if(!action.equals("login")&&!action.equals("join")&&!action.equals("tutorials")&&token==null)throw new IOException("Bitte anmelden.");
+    if(!action.equals("login")&&!action.equals("join")&&!action.equals("register")&&!action.equals("passwordLogin")&&!action.equals("tutorials")&&token==null)throw new IOException("Bitte anmelden.");
     try{
      result=meshHttp(path,method,data,token);
-     if(action.equals("login")||action.equals("join")||action.equals("rotateKey")){
+     if(action.equals("login")||action.equals("join")||action.equals("rotateKey")||action.equals("register")||action.equals("passwordLogin")||action.equals("linkCredentials")){
       String session=result.getString("session");if(!session.matches("fms_[a-f0-9]{64}"))throw new IOException("Ungültige Sitzung.");
       secrets.put("layermesh_session",session);result.remove("session");
      }
@@ -335,6 +346,14 @@ public class MainActivity extends Activity {
    }catch(Exception e){result=new JSONObject();try{result.put("error",e.getMessage()==null?"Cloud-Verbindung fehlgeschlagen.":e.getMessage());}catch(Exception ignored){}}
    js("meshResult("+JSONObject.quote(requestId)+","+JSONObject.quote(result.toString())+")");
   });
+ }
+ static String meshPassword(String username,String password)throws Exception{
+  // Unique normalized usernames are the domain-separated client KDF salt.
+  byte[] salt=("layer-mesh:password:v1:"+username).getBytes(StandardCharsets.UTF_8);
+  javax.crypto.spec.PBEKeySpec spec=new javax.crypto.spec.PBEKeySpec(password.toCharArray(),salt,600000,256);
+  try{byte[] bytes=javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+   StringBuilder b=new StringBuilder();for(byte x:bytes)b.append(String.format(java.util.Locale.ROOT,"%02x",x&255));java.util.Arrays.fill(bytes,(byte)0);return b.toString();
+  }finally{spec.clearPassword();}
  }
  String meshId(String id)throws IOException{if(!id.matches("[A-Za-z0-9_-]{1,96}"))throw new IOException("Ungültige ID.");return id;}
  JSONObject meshHttp(String path,String method,JSONObject data,String token)throws Exception{
