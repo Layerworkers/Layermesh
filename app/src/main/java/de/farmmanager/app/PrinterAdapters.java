@@ -37,7 +37,7 @@ final class PrinterAdapters {
     }
     static JSONObject read(String protocol,String address,String key) throws Exception {
         URI root=endpoint(address);
-        if("moonraker".equals(protocol)){
+        if("moonraker".equals(protocol)||"snapmaker".equals(protocol)){
             JSONObject status=get(root,"/printer/objects/query?webhooks&extruder&heater_bed&print_stats&virtual_sdcard",key).getJSONObject("result").getJSONObject("status");
             return moonraker(status);
         }

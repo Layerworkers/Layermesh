@@ -165,6 +165,7 @@ public class MainActivity extends Activity {
  private final Set<String> localBusy=new HashSet<>();
  private void configureLocal(String id,String protocol,String address){
     if(!validLocal(id,protocol))return;
+    if("bambu".equals(protocol)){configureBambu(id,address);return;}
     try{PrinterAdapters.endpoint(address);}catch(Exception e){notice(e.getMessage());return;}
     android.widget.LinearLayout box=new android.widget.LinearLayout(this);box.setOrientation(1);box.setPadding(35,12,35,12);
     android.widget.TextView help=new android.widget.TextView(this);help.setText("API-Schlüssel für "+protocol+". Bei HTTP werden Zugangsdaten im lokalen Netzwerk unverschlüsselt übertragen. Nur in einem vertrauenswürdigen WLAN nutzen. HTTPS ist vorzuziehen.");box.addView(help);
@@ -173,12 +174,31 @@ public class MainActivity extends Activity {
       try{JSONObject config=new JSONObject();config.put("address",PrinterAdapters.endpoint(address).toString());config.put("protocol",protocol);config.put("key",key.getText().toString().trim());secrets.put("local_"+id,config.toString());localRead(id,protocol,address);}catch(Exception e){notice("API-Schlüssel konnte nicht gespeichert werden.");}
     }).create();d.setOnShowListener(v->d.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE));d.show();
  }
- private boolean validLocal(String id,String protocol){return id!=null&&id.matches("LP-[A-Za-z0-9-]{1,80}")&&("moonraker".equals(protocol)||"octoprint".equals(protocol));}
+ private void configureBambu(String id,String address){
+    try{BambuLan.ip(address);}catch(Exception e){notice(e.getMessage());return;}
+    android.widget.LinearLayout box=new android.widget.LinearLayout(this);box.setOrientation(1);box.setPadding(35,12,35,12);
+    android.widget.TextView help=new android.widget.TextView(this);help.setText("Drucker im selben vertrauenswürdigen WLAN. LAN-Zugang muss am Drucker erlaubt sein. Seriennummer und LAN-Code am Drucker ablesen. Nur Statusüberwachung.");box.addView(help);
+    android.widget.EditText serial=field(box,"Seriennummer",false),access=field(box,"LAN-Zugangscode",true);
+    AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Bambu Lab LAN").setView(box).setNegativeButton("Abbrechen",null).setPositiveButton("Zertifikat prüfen",(d,w)->{
+       final String sn=serial.getText().toString().trim(),code=access.getText().toString().trim();
+       access.setText("");
+       try{BambuLan.validate(sn,code,"0".repeat(64));}catch(Exception e){notice(e.getMessage());return;}
+       localExecutor.execute(()->{try{
+           String pin=BambuLan.probe(address);
+           runOnUiThread(()->new AlertDialog.Builder(this).setTitle("Druckerzertifikat bestätigen").setMessage("SHA-256:\n"+pin+"\n\nErste Verbindung: Nur bestätigen, wenn dies dein eigener Drucker im vertrauenswürdigen WLAN ist. Falls verfügbar, Fingerabdruck unabhängig vergleichen. Bei Änderung wird die Verbindung blockiert.").setNegativeButton("Abbrechen",null).setPositiveButton("Zertifikat speichern",(dd,ww)->{
+               try{JSONObject c=new JSONObject().put("address",PrinterAdapters.endpoint(address).toString()).put("protocol","bambu").put("serial",sn).put("key",code).put("pin",pin);secrets.put("local_"+id,c.toString());localRead(id,"bambu",address);}catch(Exception e){notice("Verbindung konnte nicht gespeichert werden.");}
+           }).show());
+       }catch(Exception e){notice("Druckerzertifikat konnte nicht gelesen werden. IP und LAN-Modus prüfen.");}});
+    }).create();dialog.setOnShowListener(v->dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE));dialog.show();
+ }
+ private boolean validLocal(String id,String protocol){return id!=null&&id.matches("LP-[A-Za-z0-9-]{1,80}")&&("moonraker".equals(protocol)||"octoprint".equals(protocol)||"snapmaker".equals(protocol)||"bambu".equals(protocol));}
  private void localRead(String id,String protocol,String address){
     if(!validLocal(id,protocol)||address==null||address.length()>300||!localBusy.add(id))return;
     localExecutor.execute(()->{
       JSONObject result;
-      try{String key="";String stored=secrets.get("local_"+id);if(stored!=null){JSONObject cfg=new JSONObject(stored);if(protocol.equals(cfg.optString("protocol"))&&PrinterAdapters.endpoint(address).toString().equals(cfg.optString("address")))key=cfg.optString("key","");}result=PrinterAdapters.read(protocol,address,key);}
+      try{String key="";JSONObject cfg=null;String stored=secrets.get("local_"+id);if(stored!=null){JSONObject candidate=new JSONObject(stored);if(protocol.equals(candidate.optString("protocol"))&&PrinterAdapters.endpoint(address).toString().equals(candidate.optString("address"))){cfg=candidate;key=cfg.optString("key","");}}
+      if("bambu".equals(protocol)){if(cfg==null)throw new IOException("Bambu setup required");result=BambuLan.readStatus(address,cfg.getString("serial"),key,cfg.getString("pin"));}
+      else result=PrinterAdapters.read(protocol,address,key);}
       catch(Exception e){result=new JSONObject();try{result.put("online",2);result.put("busy",-1);result.put("error","Verbindung nicht verfügbar. Adresse, WLAN und API-Schlüssel prüfen.");}catch(Exception ignored){}}
       final String payload=result.toString();
       runOnUiThread(()->{localBusy.remove(id);js("localResult("+JSONObject.quote(id)+","+JSONObject.quote(payload)+")");});
@@ -202,7 +222,7 @@ public class MainActivity extends Activity {
         if(version==null||link==null||!link.startsWith("https://github.com/Layerworkers/LayerMesh/releases/tag/")){
           new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Kein öffentlich abrufbares Release gefunden. Private Testversionen sind unter GitHub Actions verfügbar.").setNegativeButton("Schließen",null).setPositiveButton("Testversionen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/actions")).show();return;
         }
-        if(isNewer(version,"1.0.4"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton(download!=null?"APK herunterladen":"Release öffnen",(d,w)->external(download!=null?download:link)).show();
+        if(isNewer(version,"1.0.5"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton(download!=null?"APK herunterladen":"Release öffnen",(d,w)->external(download!=null?download:link)).show();
         else notice("Layer Mesh ist auf dem aktuellen Release-Stand.");
       });
     },"FarmUpdates").start();
@@ -299,9 +319,6 @@ public class MainActivity extends Activity {
     JSONObject input=new JSONObject(payload);String path="",method="GET";JSONObject data=null;
     String token=secrets.get("layermesh_session");
     switch(action){
-     case "authOptions":path="auth-options";token=null;break;
-     case "googleStart":path="google/start";method="POST";data=new JSONObject();token=null;break;
-     case "googlePoll":path="google/poll";method="POST";data=input;token=null;break;
      case "register":case "passwordLogin":case "linkCredentials":
        path=action.equals("register")?"register":action.equals("passwordLogin")?"password-login":"link-credentials";
        method="POST";data=new JSONObject();
@@ -340,10 +357,10 @@ public class MainActivity extends Activity {
      case "rotateKey":path="rotate-key";method="POST";data=new JSONObject().put("loginKey",input.getString("loginKey"));break;
      default:throw new IOException("Unbekannte Aktion.");
     }
-    if(!java.util.Arrays.asList("login","join","register","passwordLogin","tutorials","authOptions","googleStart","googlePoll").contains(action)&&token==null)throw new IOException("Bitte anmelden.");
+    if(!java.util.Arrays.asList("login","join","register","passwordLogin","tutorials").contains(action)&&token==null)throw new IOException("Bitte anmelden.");
     try{
      result=meshHttp(path,method,data,token);
-     if(action.equals("login")||action.equals("join")||action.equals("rotateKey")||action.equals("register")||action.equals("passwordLogin")||action.equals("linkCredentials")||(action.equals("googlePoll")&&!result.optBoolean("pending"))){
+     if(action.equals("login")||action.equals("join")||action.equals("rotateKey")||action.equals("register")||action.equals("passwordLogin")||action.equals("linkCredentials")){
       String session=result.getString("session");if(!session.matches("fms_[a-f0-9]{64}"))throw new IOException("Ungültige Sitzung.");
       secrets.put("layermesh_session",session);result.remove("session");
      }
@@ -374,7 +391,6 @@ public class MainActivity extends Activity {
 
  public class Bridge{
  @JavascriptInterface public void mesh(String id,String action,String payload){meshRequest(id,action,payload);}
- @JavascriptInterface public void openGoogleLogin(String url){runOnUiThread(()->{try{Uri u=Uri.parse(url);if(!"https".equals(u.getScheme())||!"accounts.google.com".equals(u.getHost())||!"/o/oauth2/v2/auth".equals(u.getPath())||u.getUserInfo()!=null)throw new IllegalArgumentException();external(url);}catch(Exception e){notice("Google-Anmeldung konnte nicht geöffnet werden.");}});}
  @JavascriptInterface public void openMeshAdmin(){runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://layermesh-cloud.mio-raphael.workers.dev/admin")));}catch(Exception e){notice("Browser nicht verfügbar.");}});}
  @JavascriptInterface public void listCloudFiles(int page){runOnUiThread(()->fileList(page));}
  @JavascriptInterface public void cloudFileDetail(String id){runOnUiThread(()->fileDetail(id));}
