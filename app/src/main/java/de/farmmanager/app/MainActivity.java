@@ -200,7 +200,7 @@ public class MainActivity extends Activity {
         if(version==null||link==null||!link.startsWith("https://github.com/Layerworkers/LayerMesh/releases/tag/")){
           new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Kein öffentlich abrufbares Release gefunden. Private Testversionen sind unter GitHub Actions verfügbar.").setNegativeButton("Schließen",null).setPositiveButton("Testversionen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/actions")).show();return;
         }
-        if(isNewer(version,"1.0.0"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
+        if(isNewer(version,"1.0.1"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
         else notice("FarmManager ist auf dem aktuellen Release-Stand.");
       });
     },"FarmUpdates").start();
@@ -310,12 +310,24 @@ public class MainActivity extends Activity {
      case "newTicket":path="my/tickets";method="POST";data=input;break;
      case "reply":path="my/tickets/"+meshId(input.getString("id"))+"/messages";method="POST";data=new JSONObject().put("message",input.getString("message"));break;
      case "admin":path="admin/dashboard";break;
+     case "members":path="farms/"+meshId(input.getString("farm"))+"/members";break;
+     case "removeMember":path="farms/"+meshId(input.getString("farm"))+"/members/"+meshId(input.getString("id"));method="DELETE";break;
+     case "records":path="farms/"+meshId(input.getString("farm"))+"/records/"+meshId(input.getString("kind"));if(input.has("after")&&!input.getString("after").isEmpty())path+="?after="+meshId(input.getString("after"));break;
+     case "writeRecord":case "deleteRecord":
+       path="farms/"+meshId(input.getString("farm"))+"/records/"+meshId(input.getString("kind"))+"/"+meshId(input.getString("id"));
+       method=action.equals("writeRecord")?"PUT":"DELETE";data=new JSONObject().put("revision",input.getInt("revision"));if(method.equals("PUT"))data.put("data",input.getJSONObject("data"));break;
+     case "adminUsers":path="admin/users";break;
+     case "adminTicket":path="admin/tickets/"+meshId(input.getString("id"));break;
+     case "adminReply":path="admin/tickets/"+meshId(input.getString("id"))+"/messages";method="POST";data=new JSONObject().put("message",input.getString("message"));break;
+     case "adminClose":path="admin/tickets/"+meshId(input.getString("id"))+"/close";method="POST";break;
+     case "adminTutorial":path="admin/tutorials/"+meshId(input.getString("id"));method="PUT";data=new JSONObject().put("title",input.getString("title")).put("steps",input.getJSONArray("steps")).put("published",input.getBoolean("published"));break;
+     case "rotateKey":path="rotate-key";method="POST";data=new JSONObject().put("loginKey",input.getString("loginKey"));break;
      default:throw new IOException("Unbekannte Aktion.");
     }
     if(!action.equals("login")&&!action.equals("join")&&!action.equals("tutorials")&&token==null)throw new IOException("Bitte anmelden.");
     try{
      result=meshHttp(path,method,data,token);
-     if(action.equals("login")||action.equals("join")){
+     if(action.equals("login")||action.equals("join")||action.equals("rotateKey")){
       String session=result.getString("session");if(!session.matches("fms_[a-f0-9]{64}"))throw new IOException("Ungültige Sitzung.");
       secrets.put("layermesh_session",session);result.remove("session");
      }

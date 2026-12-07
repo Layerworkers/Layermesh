@@ -219,11 +219,13 @@ async function handle(req,env){
  if(method==='POST'&&url.pathname==='/v1/setup')return setup(req,env);
  // Do not run costly DDL on normal public requests.
  if(!await one(db,'SELECT id FROM setup WHERE id=1').catch(()=>null))fail(503,'Dienst noch nicht eingerichtet.');
+ if(method==='POST'&&['/v1/login','/v1/join'].includes(url.pathname)&&env.AUTH_LIMIT&&!(await env.AUTH_LIMIT.limit({key:req.headers.get('CF-Connecting-IP')||'unknown'})).success)fail(429,'Zu viele Anmeldeversuche. Bitte später erneut versuchen.');
  if(method==='POST'&&url.pathname==='/v1/login')return login(req,db);
  if(method==='POST'&&url.pathname==='/v1/join')return join(req,db);
  if(method==='GET'&&url.pathname==='/v1/tutorials')return tutorials(req,db,null,p);
  if(p[0]!=='v1')fail(404,'Nicht gefunden.');
  const user=await auth(req,db);
+ if(env.USER_LIMIT&&!(await env.USER_LIMIT.limit({key:user.id})).success)fail(429,'Zu viele Anfragen. Bitte später erneut versuchen.');
  if(method==='GET'&&url.pathname==='/v1/me')return json({id:user.id,name:user.name,admin:!!user.admin});
  if(method==='POST'&&url.pathname==='/v1/logout'){await exec(db,'DELETE FROM sessions WHERE hash=?',await hash(bearer(req)));return json({ok:true});}
  if(method==='POST'&&url.pathname==='/v1/rotate-key'){
@@ -241,6 +243,8 @@ async function handle(req,env){
      let counts={};for(const table of ['users','farms','tickets','tutorials'])counts[table]=(await one(db,'SELECT COUNT(*) AS n FROM '+table)).n;
      return json({counts,tickets:await many(db,'SELECT id,title,status,updated_at FROM tickets ORDER BY updated_at DESC LIMIT 100'),tutorials:(await many(db,'SELECT id,title,steps,published,updated_at FROM tutorials ORDER BY id LIMIT 100')).map(r=>({...r,steps:JSON.parse(r.steps)}))});
    }
+   if(method==='GET'&&p[2]==='users'&&p.length===3)return json({users:await many(db,"SELECT u.id,u.name,u.created_at,CASE WHEN u.id=(SELECT user_id FROM setup WHERE id=1) THEN 1 ELSE 0 END AS admin FROM users u ORDER BY u.created_at DESC LIMIT 100")});
+   if(method==='POST'&&p[2]==='tickets'&&p[4]==='close'&&p.length===5){let id=identifier(p[3]);if(!changed(await exec(db,"UPDATE tickets SET status='closed',updated_at=? WHERE id=?",now(),id)))fail(404,'Anfrage fehlt.');return json({ok:true});}
    if(p[2]==='tickets')return ticketRoute(req,db,user,[p[0],...p.slice(2)]);
    if(p[2]==='tutorials')return tutorials(req,db,user,[p[0],...p.slice(2)]);
    fail(404,'Unbekannte Adminaktion.');

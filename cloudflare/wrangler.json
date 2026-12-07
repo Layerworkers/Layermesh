@@ -9,5 +9,23 @@
       "database_name": "farmmanager-data"
     }
   ],
-  "preview_urls": false
+  "preview_urls": false,
+  "ratelimits": [
+    {
+      "name": "AUTH_LIMIT",
+      "namespace_id": "70120801",
+      "simple": {
+        "limit": 12,
+        "period": 60
+      }
+    },
+    {
+      "name": "USER_LIMIT",
+      "namespace_id": "70120802",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ]
 }
