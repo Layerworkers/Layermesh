@@ -191,16 +191,16 @@ public class MainActivity extends Activity {
       String tag=null,url=null;
       try{
         java.net.URI root=new java.net.URI("https://api.github.com");
-        JSONObject latest=PrinterAdapters.get(root,"/repos/Layerworkers/FarmManager/releases/latest","");
+        JSONObject latest=PrinterAdapters.get(root,"/repos/Layerworkers/LayerMesh/releases/latest","");
         tag=latest.optString("tag_name","");url=latest.optString("html_url","");
       }catch(Exception ignored){}
       final String version=tag,link=url;
       runOnUiThread(()->{
         checkingUpdate=false;
-        if(version==null||link==null||!link.startsWith("https://github.com/Layerworkers/FarmManager/releases/tag/")){
-          new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Kein öffentlich abrufbares Release gefunden. Private Testversionen sind unter GitHub Actions verfügbar.").setNegativeButton("Schließen",null).setPositiveButton("Testversionen",(d,w)->external("https://github.com/Layerworkers/FarmManager/actions")).show();return;
+        if(version==null||link==null||!link.startsWith("https://github.com/Layerworkers/LayerMesh/releases/tag/")){
+          new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Kein öffentlich abrufbares Release gefunden. Private Testversionen sind unter GitHub Actions verfügbar.").setNegativeButton("Schließen",null).setPositiveButton("Testversionen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/actions")).show();return;
         }
-        if(isNewer(version,"0.9.0"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
+        if(isNewer(version,"1.0.0"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
         else notice("FarmManager ist auf dem aktuellen Release-Stand.");
       });
     },"FarmUpdates").start();
@@ -288,7 +288,57 @@ public class MainActivity extends Activity {
     super.onRequestPermissionsResult(code,p,grants);
     if(code==88){if(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)enablePrintNotifications(true);else js("notificationState(false)");}
  }
+ 
+ final java.util.concurrent.ExecutorService meshExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
+ void meshRequest(String requestId,String action,String payload){
+  if(requestId==null||!requestId.matches("[0-9]{1,12}")||payload==null||payload.length()>32000)return;
+  meshExecutor.execute(()->{
+   JSONObject result=new JSONObject();try{
+    JSONObject input=new JSONObject(payload);String path="",method="GET";JSONObject data=null;
+    String token=secrets.get("layermesh_session");
+    switch(action){
+     case "login":path="login";method="POST";data=input;token=null;break;
+     case "join":path="join";method="POST";data=input;token=null;break;
+     case "me":path="me";break;
+     case "logout":path="logout";method="POST";break;
+     case "farms":path="farms";break;
+     case "createFarm":path="farms";method="POST";data=input;break;
+     case "invite":path="farms/"+meshId(input.getString("farm"))+"/invites";method="POST";data=new JSONObject().put("role","member");break;
+     case "tutorials":path="tutorials";token=null;break;
+     case "tickets":path="my/tickets";break;
+     case "ticket":path="my/tickets/"+meshId(input.getString("id"));break;
+     case "newTicket":path="my/tickets";method="POST";data=input;break;
+     case "reply":path="my/tickets/"+meshId(input.getString("id"))+"/messages";method="POST";data=new JSONObject().put("message",input.getString("message"));break;
+     case "admin":path="admin/dashboard";break;
+     default:throw new IOException("Unbekannte Aktion.");
+    }
+    if(!action.equals("login")&&!action.equals("join")&&!action.equals("tutorials")&&token==null)throw new IOException("Bitte anmelden.");
+    try{
+     result=meshHttp(path,method,data,token);
+     if(action.equals("login")||action.equals("join")){
+      String session=result.getString("session");if(!session.matches("fms_[a-f0-9]{64}"))throw new IOException("Ungültige Sitzung.");
+      secrets.put("layermesh_session",session);result.remove("session");
+     }
+    }finally{if(action.equals("logout"))secrets.remove("layermesh_session");}
+   }catch(Exception e){result=new JSONObject();try{result.put("error",e.getMessage()==null?"Cloud-Verbindung fehlgeschlagen.":e.getMessage());}catch(Exception ignored){}}
+   js("meshResult("+JSONObject.quote(requestId)+","+JSONObject.quote(result.toString())+")");
+  });
+ }
+ String meshId(String id)throws IOException{if(!id.matches("[A-Za-z0-9_-]{1,96}"))throw new IOException("Ungültige ID.");return id;}
+ JSONObject meshHttp(String path,String method,JSONObject data,String token)throws Exception{
+  javax.net.ssl.HttpsURLConnection c=(javax.net.ssl.HttpsURLConnection)new java.net.URL("https://layermesh-cloud.mio-raphael.workers.dev/v1/"+path).openConnection();
+  try{c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(12000);c.setRequestMethod(method);c.setRequestProperty("Accept","application/json");
+   if(token!=null)c.setRequestProperty("Authorization","Bearer "+token);
+   if(data!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");try(OutputStream out=c.getOutputStream()){out.write(data.toString().getBytes(StandardCharsets.UTF_8));}}
+   int status=c.getResponseCode();InputStream stream=status>=200&&status<300?c.getInputStream():c.getErrorStream();if(stream==null)throw new IOException("Cloud HTTP "+status);
+   ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=stream){byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){if(out.size()+n>1000000)throw new IOException("Antwort zu groß.");out.write(buf,0,n);}}
+   JSONObject j=new JSONObject(out.toString("UTF-8"));if(status<200||status>=300){if(status==401&&token!=null)secrets.remove("layermesh_session");throw new IOException(j.optString("error","Cloud HTTP "+status));}return j;
+  }finally{c.disconnect();}
+ }
+
  public class Bridge{
+ @JavascriptInterface public void mesh(String id,String action,String payload){meshRequest(id,action,payload);}
+ @JavascriptInterface public void openMeshAdmin(){runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://layermesh-cloud.mio-raphael.workers.dev/admin")));}catch(Exception e){notice("Browser nicht verfügbar.");}});}
  @JavascriptInterface public void listCloudFiles(int page){runOnUiThread(()->fileList(page));}
  @JavascriptInterface public void cloudFileDetail(String id){runOnUiThread(()->fileDetail(id));}
  @JavascriptInterface public void prepareCloudPrint(String printer,String file,String mapping,boolean verified){runOnUiThread(()->prepareStart(printer,file,mapping,verified));}
@@ -304,8 +354,8 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void configureLocal(String id,String protocol,String address){runOnUiThread(()->MainActivity.this.configureLocal(id,protocol,address));}
  @JavascriptInterface public void pollLocal(String id,String protocol,String address){runOnUiThread(()->localRead(id,protocol,address));}
  @JavascriptInterface public void removeLocal(String id){if(id!=null&&id.matches("LP-[A-Za-z0-9-]{1,80}"))secrets.remove("local_"+id);}
- @JavascriptInterface public void openUpdates(){runOnUiThread(()->external("https://github.com/Layerworkers/FarmManager/releases"));}
- @JavascriptInterface public void openBuilds(){runOnUiThread(()->external("https://github.com/Layerworkers/FarmManager/actions"));}
+ @JavascriptInterface public void openUpdates(){runOnUiThread(()->external("https://github.com/Layerworkers/LayerMesh/releases"));}
+ @JavascriptInterface public void openBuilds(){runOnUiThread(()->external("https://github.com/Layerworkers/LayerMesh/actions"));}
 
  @JavascriptInterface public void loginCloud(){runOnUiThread(MainActivity.this::loginCloud);}
  @JavascriptInterface public void cloudCamera(String id){runOnUiThread(()->MainActivity.this.cloudCamera(id));}
