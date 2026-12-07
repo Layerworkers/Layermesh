@@ -20,3 +20,9 @@ assert.equal(vm.runInContext("matchTag('', 'aabb01').id",nfcContext),'FM-0001');
 assert.equal(vm.runInContext("matchTag('fm-0002','').id",nfcContext),'FM-0002');
 assert.equal(vm.runInContext("matchTag('', 'UNKNOWN')",nfcContext),undefined);
 console.log('NFC tag normalization and persistent storage wiring passed');
+
+assert(h.includes("['files','Druckdateien','folder']"));
+assert(h.includes('FarmAndroid.prepareCloudPrint'));
+assert(h.includes('Slicer-Profil, Düsendurchmesser, Material und freies Druckbett geprüft'));
+assert(h.includes('FarmAndroid.setPrintNotifications'));
+console.log('Print file UI and explicit confirmation wiring present');
