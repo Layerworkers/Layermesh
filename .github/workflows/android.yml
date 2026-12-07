@@ -19,11 +19,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Check JavaScript syntax
+        run: |
+          python3 -c "import re,pathlib; s=pathlib.Path('app/src/main/assets/index.html').read_text(); pathlib.Path('/tmp/farmmanager.js').write_text('\\n'.join(re.findall(r'<script(?:[^>]*)>(.*?)</script>',s,re.S)))"
+          node --check /tmp/farmmanager.js
       - run: gradle :app:assembleDebug --no-daemon --stacktrace
-      - run: cp app/build/outputs/apk/debug/app-debug.apk FarmManager-v0.5.apk
+      - run: cp app/build/outputs/apk/debug/app-debug.apk FarmManager-v0.6.apk
       - uses: actions/upload-artifact@v4
         with:
           name: FarmManager-APK
-          path: FarmManager-v0.5.apk
+          path: FarmManager-v0.6.apk
           if-no-files-found: error
           retention-days: 30
