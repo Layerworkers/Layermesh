@@ -40,3 +40,6 @@ const uidContext=vm.createContext({state:{spools:[{id:'FM-1',tag:'AA:01'},{id:'F
 vm.runInContext(section('function normTag(v){','function handleNfc('),uidContext);
 assert.equal(vm.runInContext("matchTag('FM-1','AA:02').id",uidContext),'FM-2');
 assert.equal(vm.runInContext("matchTag('FM-1','AA:03')",uidContext),undefined);
+
+const candidateContext=vm.createContext({});vm.runInContext(section('function aceCandidateOrder(','function assignSlot('),candidateContext);
+assert.equal(vm.runInContext("aceCandidateOrder({material:'PLA',brand:'Anycubic',color:'#242424',remainingPercent:70},[{id:'1',material:'PLA',brand:'Anycubic',color:'#242424',total:1000,remain:100},{id:'2',material:'PLA',brand:'Anycubic',color:'#242424',total:1000,remain:700}])[0].id",candidateContext),'2');

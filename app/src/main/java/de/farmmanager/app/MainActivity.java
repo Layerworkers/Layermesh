@@ -418,6 +418,12 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void stopNfc(){runOnUiThread(()->{writeId=null;enableNfc(false);});}
  @JavascriptInterface public void scanQr(){runOnUiThread(()->{try{if(cameraViewer!=null)cameraViewer.dismiss();startActivityForResult(new Intent(MainActivity.this,ScannerActivity.class),SCAN);}catch(Exception e){notice("Kamera konnte nicht geöffnet werden.");}});}
  @JavascriptInterface public void printLabels(String h){if(h==null||h.length()>5000000)return;runOnUiThread(()->{try{printWeb=new WebView(MainActivity.this);printWeb.getSettings().setJavaScriptEnabled(false);printWeb.getSettings().setBlockNetworkLoads(true);printWeb.getSettings().setAllowFileAccess(false);printWeb.getSettings().setAllowContentAccess(false);printWeb.setWebViewClient(new WebViewClient(){boolean done;@Override public void onPageFinished(WebView v,String u){if(done)return;done=true;PrintManager p=(PrintManager)getSystemService(PRINT_SERVICE);p.print("Layer Mesh Etiketten",v.createPrintDocumentAdapter("Layer Mesh Etiketten"),null);}});printWeb.loadDataWithBaseURL(null,h,"text/html","UTF-8",null);}catch(Exception e){notice("Druckdienst nicht verfügbar.");}});}
+ @JavascriptInterface public void savePng(String name,String base64){
+    if(name==null||!name.matches("[a-zA-Z0-9_.-]{1,100}\\.png")||base64==null||base64.length()>4000000)return;
+    try{byte[] bytes=android.util.Base64.decode(base64,android.util.Base64.NO_WRAP);if(bytes.length<8||bytes[0]!=(byte)137||bytes[1]!=80||bytes[2]!=78||bytes[3]!=71)return;
+     runOnUiThread(()->{pendingExport=bytes;try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("image/png").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,name),SAVE);}catch(Exception e){pendingExport=null;notice("Datei-Dialog nicht verfügbar.");}});
+    }catch(Exception e){notice("PNG konnte nicht gespeichert werden.");}
+ }
  @JavascriptInterface public void saveFile(String name,String value,String type){if(name==null||value==null||value.length()>5000000||!name.matches("[a-zA-Z0-9_.-]{1,100}"))return;runOnUiThread(()->{pendingExport=value.getBytes(StandardCharsets.UTF_8);try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("image/svg+xml".equals(type)?type:"application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,name),SAVE);}catch(Exception e){pendingExport=null;notice("Datei-Dialog nicht verfügbar.");}});}
  }
 }
