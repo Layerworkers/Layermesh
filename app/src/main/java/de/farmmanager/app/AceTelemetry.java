@@ -30,6 +30,9 @@ final class AceTelemetry {
      String material=text(s,"type","material_type","material"),brand=text(s,"brand","manufacturer","vendor"),sku=text(s,"sku"),name=text(s,"name","color_name","colour_name");
      if(brand.isEmpty()&&material.toLowerCase(Locale.ROOT).startsWith("anycubic ")){brand="Anycubic";material=material.substring(9).trim();}
      item.put("material",material);item.put("brand",brand);item.put("sku",sku);item.put("name",name);item.put("color",color(s));
+     // Zero is ambiguous on first-generation ACE. Never interpret it as an empty spool.
+     double percent=s.optDouble("consumables_percent",Double.NaN);
+     if(Double.isFinite(percent)&&percent>0&&percent<=100)item.put("remainingPercent",percent);
     }
     out.put(item);
    }boxIndex++;

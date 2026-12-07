@@ -31,3 +31,12 @@ assert(h.includes('id="printDetail"'));
 assert(h.includes("filesState.detailError=String(msg)"));
 assert(h.includes("scrollIntoView({block:'start'"));
 console.log('Cloud file selection has a visible detail panel and persistent errors');
+
+const weightContext=vm.createContext({});vm.runInContext(section('function weightNet(','function weighSpool('),weightContext);
+assert.equal(vm.runInContext("weightNet('gross',740,200,1000)",weightContext),540);
+assert.equal(vm.runInContext("weightNet('gross',100,200,1000)",weightContext),null);
+assert.equal(vm.runInContext("weightNet('net',1200,0,1000)",weightContext),null);
+const uidContext=vm.createContext({state:{spools:[{id:'FM-1',tag:'AA:01'},{id:'FM-2',tag:'AA:02'}]}});
+vm.runInContext(section('function normTag(v){','function handleNfc('),uidContext);
+assert.equal(vm.runInContext("matchTag('FM-1','AA:02').id",uidContext),'FM-2');
+assert.equal(vm.runInContext("matchTag('FM-1','AA:03')",uidContext),undefined);

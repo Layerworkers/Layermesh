@@ -9,7 +9,7 @@ Layer Mesh bündelt Druckerverwaltung, Filamentlager, Druckkosten und gemeinsame
 - Druckerübersicht mit Status, Temperaturen und Fortschritt (schnittstellenabhängig)
 - Anycubic Cloud: Druckerimport, ACE-Filamentinformationen, Kamera und kompatible Cloud-Druckaufträge
 - Lokale Druckerüberwachung per Bambu LAN, Moonraker und OctoPrint
-- Filamentlager mit Material, Farben, Gewicht, Restbestand, Preisen und Lagerorten
+- Filamentlager mit Hersteller-, Material- und Farbvoreinstellungen, Wiegefunktion, Restbestand, Preisen und Lagerorten
 - NFC-Zuordnung und QR-Etiketten unter Android
 - Druckhistorie, Kostenrechner, Projekte, Wartung und Statistiken
 - Gemeinsame Farmen mit Benutzerkonten, Einladungen und Zugriffsrechten

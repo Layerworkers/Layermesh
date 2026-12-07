@@ -215,8 +215,8 @@ public class MainActivity extends Activity {
       runOnUiThread(()->{
         checkingUpdate=false;
         if(release==null){new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Release-Prüfung fehlgeschlagen: "+(failure==null?"Unbekannter Fehler":failure)).setNegativeButton("Schließen",null).setPositiveButton("Releases öffnen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/releases")).show();return;}
-        if(ReleaseInfo.newer(release.version,"1.0.7"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
-        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.7\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
+        if(ReleaseInfo.newer(release.version,"1.0.8"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
+        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.8\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
       });
     },"FarmUpdates").start();
  }

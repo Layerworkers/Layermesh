@@ -123,7 +123,7 @@ async function join(req,db){
  return json({loginKey,farmId:invite.farm_id,...await issue(db,{id:uid,name,admin:0})},201);
 }
 const fields={
- spools:['brand','name','material','color','total','remain','price','location','tag','sku'],
+ spools:['brand','name','material','color','total','remain','price','location','tag','sku','localCode','tare','lastWeighed'],
  printers:['brand','name','type','protocol','ace','slots','provider','status','nozzle','bed','progress'],
  jobs:['name','date','printer','grams','hours','price','spool','spoolId','status','material','cost','note','project','kwh'],
  projects:['name','desc','status'],

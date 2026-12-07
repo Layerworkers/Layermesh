@@ -50,12 +50,12 @@ sealed class MeshWindow : Form {
  JsonObject? user; bool busy,initializing; string kind="spools";
  static readonly (string Key,string Label)[] kinds=[("spools","Filament"),("printers","Drucker"),("jobs","Druckhistorie"),("projects","Projekte"),("maintenance","Wartung"),("settings","Druckkosten")];
  static readonly Dictionary<string,string[]> fields=new(){
- ["spools"]=["brand","name","material","color","total","remain","price","location","tag","sku"],
+ ["spools"]=["brand","name","material","color","total","remain","price","location","tag","sku","localCode","tare","lastWeighed"],
  ["printers"]=["brand","name","type","protocol","status"],
  ["jobs"]=["name","date","printer","grams","hours","price","status","material","note","project"],
  ["projects"]=["name","desc","status"],["maintenance"]=["name","printer","date","note","status","task","due"],["settings"]=["electric","power"]};
  static readonly Dictionary<string,string> labels=new(){{"brand","Hersteller"},{"name","Name"},{"material","Material"},{"color","Farbe (#RRGGBB)"},{"total","Gewicht (g)"},{"remain","Rest (g)"},{"price","Preis (€)"},{"location","Lagerort"},{"tag","NFC-Tag"},{"sku","Artikelnummer"},{"type","Modell"},{"protocol","Verbindung"},{"status","Status"},{"date","Datum"},{"printer","Drucker"},{"grams","Gramm"},{"hours","Stunden"},{"note","Notiz"},{"project","Projekt"},{"desc","Beschreibung"},{"task","Aufgabe"},{"due","Fällig"},{"electric","Strompreis"},{"power","Leistung"}};
- static readonly HashSet<string> numeric=["total","remain","price","grams","hours","electric","power"];
+ static readonly HashSet<string> numeric=["total","remain","price","grams","hours","electric","power","tare"];
  public MeshWindow(){Text="Layer Mesh";Size=new Size(970,780);MinimumSize=new Size(920,680);BackColor=bg;ForeColor=Color.White;Font=new Font("Segoe UI",11);Controls.Add(root);ShowLogin();FormClosed+=(_,_)=>api.Dispose();}
  static string S(JsonNode? n)=>n is JsonValue v&&v.TryGetValue<string>(out var s)?s:n?.ToJsonString()??"";
  static string Get(JsonObject? o,string k)=>S(o?[k]);
@@ -93,6 +93,10 @@ sealed class MeshWindow : Form {
   farmBox.SelectionChangeCommitted-=FarmChanged;kindBox.SelectionChangeCommitted-=KindChanged;farmBox.SelectionChangeCommitted+=FarmChanged;kindBox.SelectionChangeCommitted+=KindChanged;
   root.Controls.Add(Line(TextLabel("Farm"),farmBox,TextLabel("Bereich"),kindBox));
   root.Controls.Add(Line(Btn("Aktualisieren",LoadRecords),Btn("Neu",()=>Edit(null)),Btn("Bearbeiten",()=>Edit(Selected())),Btn("Löschen",Delete)));
+  var scan=Field();scan.PlaceholderText="RFID / NFC-ID / Rollen-ID (USB-Scanner)";
+  var scanButton=Btn("Rolle suchen",()=>FindSpool(scan.Text));
+  scan.KeyDown+=async(_,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;var code=scan.Text;scan.Clear();await Run(()=>FindSpool(code));}};
+  root.Controls.Add(Line(scan,scanButton,Btn("Wiegen",()=>Weigh(Selected()))));
   grid.BackgroundColor=panel;grid.ForeColor=Color.Black;root.Controls.Add(grid);
   root.Controls.Add(TextLabel("Windows verwaltet gemeinsame Datensätze. Direkte Druckerverbindungen bleiben derzeit in Android."));
   initializing=false;await LoadFarms();
@@ -106,6 +110,22 @@ sealed class MeshWindow : Form {
   if(Farm==null)return;
   string path=Base,after="";do{var j=await api.Call(path+(after==""?"":"?after="+Uri.EscapeDataString(after)));records.AddRange(Rows(j["records"]).Where(r=>r["deleted"]?.GetValue<bool>()!=true));after=Get(j,"next");if(records.Count>10000)throw new Exception("Zu viele Datensätze.");}while(after!="");
   foreach(var r in records){var d=r["data"] as JsonObject;grid.Rows.Add(fields[kind].Select(k=>(object)Get(d,k)).ToArray());}
+ }
+ static string NormalTag(string v)=>v.Trim().Replace(":","").Replace("-","").Replace(" ","").ToUpperInvariant();
+ async Task FindSpool(string code){
+  if(string.IsNullOrWhiteSpace(code))return;
+  if(kind!="spools"){kind="spools";kindBox.SelectedIndex=0;}await LoadRecords();
+  var matches=records.Select((r,i)=>(r,i)).Where(x=>{var d=x.r["data"] as JsonObject;return (Get(d,"tag")!=""&&NormalTag(Get(d,"tag"))==NormalTag(code))||Get(d,"localCode").Equals(code.Trim(),StringComparison.OrdinalIgnoreCase)||Get(x.r,"id").Equals(code.Trim(),StringComparison.OrdinalIgnoreCase);}).ToList();
+  if(matches.Count!=1)throw new Exception(matches.Count==0?"Rolle nicht gefunden. Android-Rollen zuerst in die gemeinsame Farm kopieren.":"Mehrere Treffer. NFC-IDs und doppelte Datensätze prüfen.");
+  grid.ClearSelection();grid.Rows[matches[0].i].Selected=true;grid.CurrentCell=grid.Rows[matches[0].i].Cells[0];
+  var data=matches[0].r["data"] as JsonObject;
+  MessageBox.Show(this,string.Join(Environment.NewLine,fields["spools"].Select(k=>labels.GetValueOrDefault(k,k)+": "+Get(data,k))),"Filamentrolle");
+ }
+ async Task Weigh(JsonObject row){
+  if(kind!="spools"||!CanWrite)throw new Exception("Beschreibbare Filamentrolle auswählen.");
+  var data=(JsonObject)row["data"]!.DeepClone();var net=Ask("Wiegen","Nettogewicht des Filaments in Gramm (ohne Leerrolle)");if(net==null)return;
+  if(!double.TryParse(net.Replace(',','.'),NumberStyles.Float,CultureInfo.InvariantCulture,out double n)||!double.IsFinite(n)||n<0||n>data["total"]!.GetValue<double>())throw new Exception("Nettogewicht prüfen.");
+  data["remain"]=n;data["lastWeighed"]=DateTime.UtcNow.ToString("O");await api.Call(Base+"/"+Id(row),HttpMethod.Put,new(){["revision"]=row["revision"]!.GetValue<int>(),["data"]=data});await LoadRecords();
  }
  JsonObject Selected(){if(grid.SelectedRows.Count==0)throw new Exception("Datensatz auswählen.");return records[grid.SelectedRows[0].Index];}
  string? Ask(string title,string caption){using var d=new Form{Text=title,Size=new Size(440,175),StartPosition=FormStartPosition.CenterParent};var f=new TextBox{Dock=DockStyle.Top};var b=new Button{Text="OK",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};d.Controls.Add(f);d.Controls.Add(new Label{Text=caption,Dock=DockStyle.Top});d.Controls.Add(b);d.AcceptButton=b;return d.ShowDialog(this)==DialogResult.OK?f.Text.Trim():null;}
