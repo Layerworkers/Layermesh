@@ -1,0 +1,35 @@
+# Cloud-Backend (Beta)
+
+Das Backend läuft als Cloudflare Worker mit D1. Es ist unabhängig von der Android-App. Die App 0.9 ist noch nicht verbunden.
+
+## Bereitstellung
+
+Im Cloudflare-Dashboard Workers & Pages → GitHub-Repository Layerworkers/FarmManager wählen. Einstellungen:
+- Worker name: `farmmanager-api`
+- Production branch: `main`
+- Root directory: `cloudflare`
+- Build command: leer (oder `npm test`)
+- Deploy command: `npx wrangler deploy`
+- Node: 22.12+ (z. B. Variable NODE_VERSION=22.16.0)
+
+Wrangler provisioniert die D1-Bindung DB beim ersten Deployment automatisch, sofern Cloudflare die erforderlichen Rechte hat. Nicht manuell eine zweite Datenbank erzeugen. Falls die automatische Einrichtung nicht funktioniert, D1 in der Dashboard-Bindung zuordnen; die Datenbank-ID in wrangler.json ergänzen.
+
+Nach erfolgreichem Deploy unter Worker → Settings → Variables and Secrets einen **Secret** namens `SETUP_SECRET` mit einem zufälligen, mindestens 32 Zeichen langen Wert erstellen. Nicht in Git speichern oder im Chat weitergeben. Öffne die Worker-URL im Browser. Dort einmalig Administrator und Farm anlegen. Zugangsschlüssel sicher speichern (er ist das Passwort). Secret nach erfolgreicher Einrichtung löschen. Die einmalige Initialisierung erstellt die Tabellen und erste Tutorials. Die Einrichtung ist durch einen eindeutigen Datenbankeintrag gegen Wiederholung gesperrt.
+
+## API
+
+JSON unter /v1; Bearer-Session für private Routen. Zugangsschlüssel und Einladungen sind zufällige 256-Bit-Werte; nur SHA-256-Hashes werden gespeichert. Sessions laufen nach 30 Tagen ab, Einladungen nach 7 Tagen; Konten und Nutzdaten haben keine automatische Ablaufzeit.
+
+- GET /v1/health, POST /v1/setup, POST /v1/login, POST /v1/join, GET /v1/me, POST /v1/logout
+- GET/POST /v1/farms; GET /v1/farms/:farm/members; DELETE /v1/farms/:farm/members/:user; POST /v1/farms/:farm/invites
+- GET /v1/farms/:farm/records/:kind?after=ID; GET/PUT/DELETE /v1/farms/:farm/records/:kind/:id
+- GET/POST /v1/tickets; GET/PATCH /v1/tickets/:id; POST /v1/tickets/:id/messages
+- GET /v1/tutorials; PUT /v1/tutorials/:id (Admin)
+
+Farmdaten: spools, printers, jobs, projects, maintenance, settings, connections. PUT erwartet {revision:0,data:{...}} zum Anlegen, sonst die aktuelle Revision. DELETE erwartet {revision:n}. Konflikte geben HTTP 409. Tombstones bleiben bis zu einem späteren dokumentierten Bereinigungsprozess erhalten. Stabile IDs (UUIDs) müssen bei der Android-Anbindung ergänzt werden. Herstellerkonten werden bisher nur als Metadaten abgebildet; Hersteller-Token, Passwörter und LAN-Adressen werden nicht synchronisiert. Die tatsächliche gemeinsame Druckersteuerung ist noch nicht implementiert.
+
+Support ohne Anhänge; Antworten und veröffentlichte Tutorials sind über API änderbar. Keine öffentlichen Registrierungen ohne Einladung. Keine E-Mail-Passwortwiederherstellung; Zugangsschlüsselverlust ist ein Blocker. Vor öffentlichem Betrieb: Rate Limits/WAF, sichere Recovery/Schlüsselrotation, Datenlöschung/Export, Backups, Datenschutz, Security-Review, tatsächliche D1-Integrationstests und Android-Synchronisierung mit Konfliktbehandlung. Keine Zugangsdaten in Supportnachrichten. Das Setup ist nur eine Testoberfläche, kein fertiges öffentliches Adminportal.
+
+## Tests
+
+`cd cloudflare && npm test` (Node 22+). Tests laufen gegen SQLite mit einem D1-Adapter; kein Ersatz für einen echten Cloudflare-End-to-End-Test.

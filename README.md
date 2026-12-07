@@ -31,3 +31,7 @@ Die Paket-ID und das Signaturzertifikat müssen bei Updates identisch bleiben. V
 ## Druckdateien (0.9)
 
 Geslicete Anycubic-Cloud-Dateien seitenweise abrufen, Dateidetails anzeigen, Drucker und ACE-Plätze auswählen. Zwei ausdrückliche Bestätigungen, aktuelle Online-/Bereitprüfung, Slicer-Modellprüfung und Materialabgleich; bei fehlenden Farbdaten oder inkompatiblen Modellen wird nicht gestartet. Cloud-Quittung ist keine bestätigte Ausführung. Keine automatischen Startwiederholungen, kein Löschen von Cloud-Dateien. Lokale Dateien/Uploads, Pause/Fortsetzen und weitere Hersteller-Startadapter sind noch nicht implementiert. Android-Benachrichtigungen für fertige/fehlgeschlagene/abgebrochene Anycubic-Aufträge in Einstellungen aktivieren. Vordergrundabfrage ca. 60 Sekunden, WorkManager im Hintergrund mindestens 15 Minuten, möglicherweise später. Kein Echtzeit-Push, keine Garantie bei Force-Stop oder abgelaufener Sitzung. Die erste Abfrage dient als Ausgangsbestand. Echte Hardware-/Konto-Tests stehen aus. Quellen: [Community-Protokoll](https://github.com/Nino6689/anycubic-cloud-client/blob/main/docs/PROTOCOL.md), [Android WorkManager](https://developer.android.com/reference/androidx/work/PeriodicWorkRequest).
+
+## Cloud backend (Beta)
+
+Das separate Cloudflare-Backend befindet sich unter `cloudflare/`. Siehe [Einrichtung und API](cloudflare/README.md). Die Android-App 0.9 bleibt unverändert; die Anbindung folgt erst nach Prüfung der Bereitstellung.

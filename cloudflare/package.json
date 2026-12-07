@@ -1,0 +1,17 @@
+{
+  "name": "farmmanager-cloud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "4.171.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}
