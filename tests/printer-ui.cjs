@@ -54,3 +54,5 @@ recoveryContext.raw=JSON.stringify({...backup,spools:[backup.spools[0],backup.sp
 assert.throws(()=>vm.runInContext('validateBackup(raw)',recoveryContext));
 assert(h.includes('getPendingBackup'));assert(h.includes('Speicherprüfung fehlgeschlagen'));
 console.log('40-spool backup validation, unique IDs and next-ID recovery passed');
+
+assert(h.includes('Bluetooth-Direktdruck (Beta)'));assert(h.includes('FarmAndroid.thermalPrint'));assert(h.includes('getPendingBackup'));console.log('Bluetooth label UI and backup compatibility present');

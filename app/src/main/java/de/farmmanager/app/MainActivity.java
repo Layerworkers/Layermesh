@@ -15,11 +15,11 @@ import java.util.*;
 
 public class MainActivity extends Activity {
  static final String HOME="file:///android_asset/index.html";
- WebView web, printWeb; SecureStore secrets; private volatile boolean pageReady; private long lastNfcAt; private String lastNfcSerial=""; private android.content.BroadcastReceiver nfcReceiver; android.widget.FrameLayout overlayRoot; String cameraId=""; static final int SCAN=44; NfcAdapter nfc; volatile String writeId; volatile boolean reading;
+ WebView web, printWeb; SecureStore secrets; ThermalPrinter thermal; private volatile boolean pageReady; private long lastNfcAt; private String lastNfcSerial=""; private android.content.BroadcastReceiver nfcReceiver; android.widget.FrameLayout overlayRoot; String cameraId=""; static final int SCAN=44; NfcAdapter nfc; volatile String writeId; volatile boolean reading;
  ValueCallback<Uri[]> chooser; byte[] pendingExport; static final int PICK=42,SAVE=43,BACKUP_PICK=45;
  CloudReader cloud; boolean busy; volatile int generation;
  @Override public void onCreate(Bundle b){
-  super.onCreate(b);secrets=new SecureStore(this);overlayRoot=new android.widget.FrameLayout(this);web=new WebView(this);overlayRoot.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));setContentView(overlayRoot);
+  super.onCreate(b);secrets=new SecureStore(this);thermal=new ThermalPrinter(this);overlayRoot=new android.widget.FrameLayout(this);web=new WebView(this);overlayRoot.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));setContentView(overlayRoot);
   WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   web.setWebViewClient(new WebViewClient(){
    @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return !HOME.equals(r.getUrl().toString());}
@@ -191,7 +191,7 @@ public class MainActivity extends Activity {
    catch(Exception e){String msg=e instanceof IOException?e.getMessage():"Kamerasitzung konnte nicht angefordert werden.";runOnUiThread(()->viewer.error(msg==null?"Keine Kamera-Sitzung.":msg));}},"FarmCamera").start();
  }
   @Override protected void onResume(){super.onResume();foreground=true;scheduleCloud();if(pageReady)enableNfc(false);}
- @Override protected void onDestroy(){foreground=false;cloudTimer.removeCallbacksAndMessages(null);generation++;if(nfcReceiver!=null)try{unregisterReceiver(nfcReceiver);}catch(Exception ignored){}if(cameraViewer!=null)cameraViewer.dismiss();if(loginDialog!=null)loginDialog.dismiss();localExecutor.shutdownNow();super.onDestroy();}
+ @Override protected void onDestroy(){if(thermal!=null)thermal.close();foreground=false;cloudTimer.removeCallbacksAndMessages(null);generation++;if(nfcReceiver!=null)try{unregisterReceiver(nfcReceiver);}catch(Exception ignored){}if(cameraViewer!=null)cameraViewer.dismiss();if(loginDialog!=null)loginDialog.dismiss();localExecutor.shutdownNow();super.onDestroy();}
 
  private final java.util.concurrent.ExecutorService localExecutor=java.util.concurrent.Executors.newFixedThreadPool(3);
  private final Set<String> localBusy=new HashSet<>();
@@ -247,8 +247,8 @@ public class MainActivity extends Activity {
       runOnUiThread(()->{
         checkingUpdate=false;
         if(release==null){new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Release-Prüfung fehlgeschlagen: "+(failure==null?"Unbekannter Fehler":failure)).setNegativeButton("Schließen",null).setPositiveButton("Releases öffnen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/releases")).show();return;}
-        if(ReleaseInfo.newer(release.version,"1.0.9"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
-        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.9\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
+        if(ReleaseInfo.newer(release.version,"1.0.10"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
+        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.10\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
       });
     },"FarmUpdates").start();
  }
@@ -326,7 +326,7 @@ public class MainActivity extends Activity {
     PrintMonitor.setEnabled(this,true);js("notificationState(true)");pollJobs();
  }
  @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
-    super.onRequestPermissionsResult(code,p,grants);
+    super.onRequestPermissionsResult(code,p,grants);if(code==ThermalPrinter.PERMISSION){thermal.permissionResult();return;}
     if(code==88){if(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)enablePrintNotifications(true);else js("notificationState(false)");}
  }
  
@@ -456,6 +456,11 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void stopNfc(){runOnUiThread(()->{writeId=null;enableNfc(false);});}
  @JavascriptInterface public void scanQr(){runOnUiThread(()->{try{if(cameraViewer!=null)cameraViewer.dismiss();startActivityForResult(new Intent(MainActivity.this,ScannerActivity.class),SCAN);}catch(Exception e){notice("Kamera konnte nicht geöffnet werden.");}});}
  @JavascriptInterface public void printLabels(String h){if(h==null||h.length()>5000000)return;runOnUiThread(()->{try{printWeb=new WebView(MainActivity.this);printWeb.getSettings().setJavaScriptEnabled(false);printWeb.getSettings().setBlockNetworkLoads(true);printWeb.getSettings().setAllowFileAccess(false);printWeb.getSettings().setAllowContentAccess(false);printWeb.setWebViewClient(new WebViewClient(){boolean done;@Override public void onPageFinished(WebView v,String u){if(done)return;done=true;PrintManager p=(PrintManager)getSystemService(PRINT_SERVICE);p.print("Layer Mesh Etiketten",v.createPrintDocumentAdapter("Layer Mesh Etiketten"),null);}});printWeb.loadDataWithBaseURL(null,h,"text/html","UTF-8",null);}catch(Exception e){notice("Druckdienst nicht verfügbar.");}});}
+ @JavascriptInterface public String thermalSelected(){return thermal.selected();}
+ @JavascriptInterface public void thermalChoose(){runOnUiThread(()->thermal.choose());}
+ @JavascriptInterface public void thermalForget(){runOnUiThread(()->thermal.forget());}
+ @JavascriptInterface public void thermalTest(){runOnUiThread(()->thermal.test());}
+ @JavascriptInterface public void thermalPrint(String base64){runOnUiThread(()->thermal.print(base64));}
  @JavascriptInterface public void savePng(String name,String base64){
     if(name==null||!name.matches("[a-zA-Z0-9_.-]{1,100}\\.png")||base64==null||base64.length()>4000000)return;
     try{byte[] bytes=android.util.Base64.decode(base64,android.util.Base64.NO_WRAP);if(bytes.length<8||bytes[0]!=(byte)137||bytes[1]!=80||bytes[2]!=78||bytes[3]!=71)return;
