@@ -21,7 +21,8 @@ final class CloudCameraViewer {
  private RtcEngine engine;
  private boolean closed,received;
  private int publisher;
- private final Runnable timeout=()->{if(!closed&&!received)status.setText("Noch kein Kamerabild. Andere Kameraansicht schließen und erneut öffnen.");};
+ private final Runnable timeout=this::onTimeout;
+ private void onTimeout(){if(!closed&&!received)status.setText("Noch kein Kamerabild. Andere Kameraansicht schließen und erneut öffnen.");}
  CloudCameraViewer(Activity a,String name,Runnable onClosed){
   host=a;dialog=new Dialog(a,android.R.style.Theme_Material_NoActionBar);
   LinearLayout root=new LinearLayout(a);root.setOrientation(1);root.setBackgroundColor(0xff11191d);
