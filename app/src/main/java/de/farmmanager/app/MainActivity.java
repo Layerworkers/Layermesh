@@ -16,7 +16,7 @@ import java.util.*;
 public class MainActivity extends Activity {
  static final String HOME="file:///android_asset/index.html";
  WebView web, printWeb; SecureStore secrets; private volatile boolean pageReady; private long lastNfcAt; private String lastNfcSerial=""; private android.content.BroadcastReceiver nfcReceiver; android.widget.FrameLayout overlayRoot; String cameraId=""; static final int SCAN=44; NfcAdapter nfc; volatile String writeId; volatile boolean reading;
- ValueCallback<Uri[]> chooser; byte[] pendingExport; static final int PICK=42,SAVE=43;
+ ValueCallback<Uri[]> chooser; byte[] pendingExport; static final int PICK=42,SAVE=43,BACKUP_PICK=45;
  CloudReader cloud; boolean busy; volatile int generation;
  @Override public void onCreate(Bundle b){
   super.onCreate(b);secrets=new SecureStore(this);overlayRoot=new android.widget.FrameLayout(this);web=new WebView(this);overlayRoot.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));setContentView(overlayRoot);
@@ -82,7 +82,39 @@ public class MainActivity extends Activity {
  }
  @Override protected void onPause(){foreground=false;cloudTimer.removeCallbacks(poll);stopNfc();if(cameraViewer!=null)cameraViewer.dismiss();super.onPause();}
  @Override public void onBackPressed(){if(cameraViewer!=null){if(!cameraViewer.back())cameraViewer.dismiss();return;}js("if(document.querySelector('dialog').open){document.querySelector('dialog').close()}else{go('dashboard')}");}
- @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(requestCode==SCAN){if(resultCode==RESULT_OK&&data!=null){String result=data.getStringExtra("code");if(result!=null&&!result.isEmpty())scanned(result,"");}else if(data!=null&&data.getStringExtra("error")!=null)notice(data.getStringExtra("error"));return;}IntentResult q=IntentIntegrator.parseActivityResult(requestCode,resultCode,data);if(q!=null){if(q.getContents()!=null)scanned(q.getContents(),"");return;}if(requestCode==PICK&&chooser!=null){chooser.onReceiveValue(resultCode==RESULT_OK&&data!=null&&data.getData()!=null?new Uri[]{data.getData()}:null);chooser=null;}if(requestCode==SAVE){byte[] b=pendingExport;pendingExport=null;if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null&&b!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException();out.write(b);notice("Datei gespeichert.");}catch(Exception e){notice("Datei konnte nicht gespeichert werden.");}}}}
+ @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(requestCode==BACKUP_PICK){if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null)readBackup(data.getData());return;}if(requestCode==SCAN){if(resultCode==RESULT_OK&&data!=null){String result=data.getStringExtra("code");if(result!=null&&!result.isEmpty())scanned(result,"");}else if(data!=null&&data.getStringExtra("error")!=null)notice(data.getStringExtra("error"));return;}IntentResult q=IntentIntegrator.parseActivityResult(requestCode,resultCode,data);if(q!=null){if(q.getContents()!=null)scanned(q.getContents(),"");return;}if(requestCode==PICK&&chooser!=null){chooser.onReceiveValue(resultCode==RESULT_OK&&data!=null&&data.getData()!=null?new Uri[]{data.getData()}:null);chooser=null;}if(requestCode==SAVE){byte[] b=pendingExport;pendingExport=null;if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null&&b!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException();out.write(b);notice("Datei gespeichert.");}catch(Exception e){notice("Datei konnte nicht gespeichert werden.");}}}}
+
+ private static int spoolCount(String raw){
+  try{JSONObject d=new JSONObject(raw);JSONArray a=d.optJSONArray("spools");return a!=null&&d.optJSONArray("printers")!=null&&d.optJSONArray("jobs")!=null?a.length():-1;}catch(Exception e){return -1;}
+ }
+ private synchronized boolean persistState(String data){
+  if(data==null||data.length()>5000000||spoolCount(data)<0)return false;
+  try{
+   SharedPreferences prefs=getSharedPreferences("farm_data",MODE_PRIVATE);
+   String old=prefs.getString("state","");if(data.equals(old))return true;
+   SharedPreferences.Editor edit=prefs.edit();
+   int oldCount=spoolCount(old),newCount=spoolCount(data);
+   if(oldCount>=0){edit.putString("previous_state",old);if(oldCount>newCount){String recovery=prefs.getString("recovery_state","");if(oldCount>=spoolCount(recovery))edit.putString("recovery_state",old);}}
+   return edit.putString("state",data).commit();
+  }catch(Exception e){return false;}
+ }
+ private synchronized boolean preserveState(String data){
+  if(data==null||data.length()>5000000||spoolCount(data)<0)return false;
+  try{SharedPreferences p=getSharedPreferences("farm_data",MODE_PRIVATE);String old=p.getString("recovery_state","");if(spoolCount(data)<spoolCount(old))return true;return p.edit().putString("recovery_state",data).commit();}catch(Exception e){return false;}
+ }
+ private void readBackup(Uri uri){
+  new Thread(()->{
+   try(InputStream in=getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+    if(in==null)throw new IOException("Datei nicht lesbar.");
+    byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>5000000)throw new IOException("Sicherung zu groß.");out.write(buf,0,n);}
+    String raw=out.toString("UTF-8");if(raw.startsWith("\ufeff"))raw=raw.substring(1);
+    JSONObject data=new JSONObject(raw);if(data.optJSONArray("spools")==null)throw new IOException("Keine Filamentrollen-Liste gefunden.");
+    if(!getSharedPreferences("farm_data",MODE_PRIVATE).edit().putString("pending_import",raw).commit())throw new IOException("Datei konnte nicht zwischengespeichert werden.");
+    runOnUiThread(()->{if(pageReady)js("showPendingBackup()");});
+   }catch(Exception e){runOnUiThread(()->new AlertDialog.Builder(this).setTitle("Sicherung nicht geladen").setMessage(e.getMessage()==null?"Datei konnte nicht gelesen werden.":e.getMessage()).setPositiveButton("OK",null).show());}
+  },"MeshBackupRead").start();
+ }
+
  void external(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){notice("Keine geeignete App verfügbar.");}}
  void official(){try{Intent i=getPackageManager().getLaunchIntentForPackage("ac.cloud.com");if(i!=null){startActivity(i);return;}}catch(Exception ignored){}external("https://play.google.com/store/apps/details?id=ac.cloud.com");}
  android.widget.EditText field(android.widget.LinearLayout box,String hint,boolean secret){android.widget.EditText e=new android.widget.EditText(this);e.setHint(hint);e.setSingleLine(true);e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(secret?android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));e.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);box.addView(e);return e;}
@@ -215,8 +247,8 @@ public class MainActivity extends Activity {
       runOnUiThread(()->{
         checkingUpdate=false;
         if(release==null){new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Release-Prüfung fehlgeschlagen: "+(failure==null?"Unbekannter Fehler":failure)).setNegativeButton("Schließen",null).setPositiveButton("Releases öffnen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/releases")).show();return;}
-        if(ReleaseInfo.newer(release.version,"1.0.8"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
-        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.8\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
+        if(ReleaseInfo.newer(release.version,"1.0.9"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
+        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.9\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
       });
     },"FarmUpdates").start();
  }
@@ -392,7 +424,13 @@ public class MainActivity extends Activity {
 
  @JavascriptInterface public void ready(){runOnUiThread(()->{if(pageReady)return;pageReady=true;enableNfc(false);restoreSession(false);});}
  @JavascriptInterface public String getLocalData(){try{return getSharedPreferences("farm_data",MODE_PRIVATE).getString("state","");}catch(Exception e){return "";}}
- @JavascriptInterface public void saveLocalData(String data){if(data==null||data.length()>5000000)return;try{JSONObject j=new JSONObject(data);if(j.optJSONArray("spools")==null||j.optJSONArray("printers")==null||j.optJSONArray("jobs")==null)return;getSharedPreferences("farm_data",MODE_PRIVATE).edit().putString("state",data).commit();}catch(Exception ignored){}}
+ @JavascriptInterface public boolean saveLocalData(String data){return persistState(data);}
+ @JavascriptInterface public boolean preserveRecovery(String data){return preserveState(data);}
+ @JavascriptInterface public String getRecovery(){return getSharedPreferences("farm_data",MODE_PRIVATE).getString("recovery_state","");}
+ @JavascriptInterface public String getPreviousData(){return getSharedPreferences("farm_data",MODE_PRIVATE).getString("previous_state","");}
+ @JavascriptInterface public String getPendingBackup(){return getSharedPreferences("farm_data",MODE_PRIVATE).getString("pending_import","");}
+ @JavascriptInterface public void clearPendingBackup(){getSharedPreferences("farm_data",MODE_PRIVATE).edit().remove("pending_import").commit();}
+ @JavascriptInterface public void chooseBackup(){runOnUiThread(()->{try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),BACKUP_PICK);}catch(Exception e){notice("Dateiauswahl fehlgeschlagen.");}});}
  @JavascriptInterface public void configureLocal(String id,String protocol,String address){runOnUiThread(()->MainActivity.this.configureLocal(id,protocol,address));}
  @JavascriptInterface public void pollLocal(String id,String protocol,String address){runOnUiThread(()->localRead(id,protocol,address));}
  @JavascriptInterface public void removeLocal(String id){if(id!=null&&id.matches("LP-[A-Za-z0-9-]{1,80}"))secrets.remove("local_"+id);}

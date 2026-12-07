@@ -43,3 +43,14 @@ assert.equal(vm.runInContext("matchTag('FM-1','AA:03')",uidContext),undefined);
 
 const candidateContext=vm.createContext({});vm.runInContext(section('function aceCandidateOrder(','function assignSlot('),candidateContext);
 assert.equal(vm.runInContext("aceCandidateOrder({material:'PLA',brand:'Anycubic',color:'#242424',remainingPercent:70},[{id:'1',material:'PLA',brand:'Anycubic',color:'#242424',total:1000,remain:100},{id:'2',material:'PLA',brand:'Anycubic',color:'#242424',total:1000,remain:700}])[0].id",candidateContext),'2');
+
+const recoveryContext=vm.createContext({});
+vm.runInContext(section('function validateBackup(raw){','function applyBackup('),recoveryContext);
+const backup={spools:Array.from({length:40},(_,i)=>({id:'FM-'+String(i+1).padStart(4,'0'),brand:'Anycubic',name:'Schwarz',material:'PLA',color:'#242424',total:1000,remain:750,price:15,tag:'UID'+i})),printers:[],jobs:[],next:1};
+recoveryContext.raw=JSON.stringify(backup);
+const restored=vm.runInContext('validateBackup(raw)',recoveryContext);
+assert.equal(restored.spools.length,40);assert.equal(restored.next,41);assert.equal(restored.spools[39].tag,'UID39');
+recoveryContext.raw=JSON.stringify({...backup,spools:[backup.spools[0],backup.spools[0]]});
+assert.throws(()=>vm.runInContext('validateBackup(raw)',recoveryContext));
+assert(h.includes('getPendingBackup'));assert(h.includes('Speicherprüfung fehlgeschlagen'));
+console.log('40-spool backup validation, unique IDs and next-ID recovery passed');
