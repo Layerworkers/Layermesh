@@ -8,7 +8,7 @@ import android.os.Bundle;
 import android.print.PrintManager;
 import android.webkit.*;
 import com.google.zxing.integration.android.*;
-import org.json.JSONObject;
+import org.json.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -17,7 +17,7 @@ public class MainActivity extends Activity {
  static final String HOME="file:///android_asset/index.html";
  WebView web, printWeb; SecureStore secrets; private volatile boolean pageReady; private long lastNfcAt; private String lastNfcSerial=""; private android.content.BroadcastReceiver nfcReceiver; android.widget.FrameLayout overlayRoot; String cameraId=""; static final int SCAN=44; NfcAdapter nfc; volatile String writeId; volatile boolean reading;
  ValueCallback<Uri[]> chooser; byte[] pendingExport; static final int PICK=42,SAVE=43;
- CloudReader cloud; boolean busy; int generation;
+ CloudReader cloud; boolean busy; volatile int generation;
  @Override public void onCreate(Bundle b){
   super.onCreate(b);secrets=new SecureStore(this);overlayRoot=new android.widget.FrameLayout(this);web=new WebView(this);overlayRoot.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));setContentView(overlayRoot);
   WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -87,7 +87,7 @@ public class MainActivity extends Activity {
  void official(){try{Intent i=getPackageManager().getLaunchIntentForPackage("ac.cloud.com");if(i!=null){startActivity(i);return;}}catch(Exception ignored){}external("https://play.google.com/store/apps/details?id=ac.cloud.com");}
  android.widget.EditText field(android.widget.LinearLayout box,String hint,boolean secret){android.widget.EditText e=new android.widget.EditText(this);e.setHint(hint);e.setSingleLine(true);e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(secret?android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));e.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);box.addView(e);return e;}
  void configure(){android.widget.LinearLayout box=new android.widget.LinearLayout(this);box.setOrientation(1);box.setPadding(35,12,35,12);android.widget.TextView help=new android.widget.TextView(this);help.setText("Nur autorisierte API-Daten, kein Kontopasswort. Verschlüsselte Speicherung auf diesem Gerät.");box.addView(help);android.widget.EditText a=field(box,"App-ID",false),b=field(box,"App-Schlüssel",true),t=field(box,"Web-Token",true);AlertDialog d=new AlertDialog.Builder(this).setTitle("Cloud-Entwicklermodus").setView(box).setNegativeButton("Abbrechen",null).setPositiveButton("Verbinden",null).create();d.setOnShowListener(v->{d.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{String aa=a.getText().toString().trim(),bb=b.getText().toString().trim(),tt=t.getText().toString().trim();if(!aa.matches("[A-Za-z0-9]{32}")||!bb.matches("[A-Za-z0-9]{32}")||tt.length()<20||tt.length()>10000||tt.matches("(?s).*\\s.*")){t.setError("API-Daten prüfen");return;}cloud=new CloudReader(aa,bb,tt);saveManualSession(aa,bb,tt);generation++;busy=false;a.setText("");b.setText("");t.setText("");d.dismiss();refresh(true);});});d.show();}
- void refresh(boolean verify){if(cloud==null){restoreSession(true);return;}if(busy)return;busy=true;CloudReader c=cloud;int g=generation;js("cloudLoading()");new Thread(()->{try{org.json.JSONArray rows=c.read(verify);runOnUiThread(()->{if(g!=generation)return;busy=false;js("cloudResult("+JSONObject.quote(rows.toString())+")");scheduleCloud();});}catch(Exception e){runOnUiThread(()->{if(g!=generation)return;busy=false;js("cloudFailure("+JSONObject.quote("Anycubic nicht erreichbar oder Sitzung abgelaufen. Erneut aktualisieren oder anmelden.")+")");});}},"FarmCloud").start();}
+ void refresh(boolean verify){if(cloud==null){restoreSession(true);return;}if(busy)return;busy=true;CloudReader c=cloud;int g=generation;js("cloudLoading()");new Thread(()->{try{org.json.JSONArray rows=c.read(verify);runOnUiThread(()->{if(g!=generation)return;busy=false;js("cloudResult("+JSONObject.quote(rows.toString())+")");scheduleCloud();pollJobs();});}catch(Exception e){runOnUiThread(()->{if(g!=generation)return;busy=false;js("cloudFailure("+JSONObject.quote("Anycubic nicht erreichbar oder Sitzung abgelaufen. Erneut aktualisieren oder anmelden.")+")");});}},"FarmCloud").start();}
 
  private CloudCameraViewer cameraViewer;
  private Dialog loginDialog; private WebView loginWeb;
@@ -124,9 +124,9 @@ public class MainActivity extends Activity {
       try{
         CloudReader c=CloudReader.fromBrowserToken(token);org.json.JSONArray rows=c.read(true);
         runOnUiThread(()->{if(g!=generation)return;cloud=c;busy=false;
-          if(store)try{JSONObject record=new JSONObject();record.put("mode","browser");record.put("token",token);secrets.put("anycubic",record.toString());android.webkit.CookieManager.getInstance().flush();}
+          if(store)try{JSONObject record=c.sessionRecord("browser");PrintMonitor.reset(MainActivity.this);secrets.put("anycubic",record.toString());android.webkit.CookieManager.getInstance().flush();}
           catch(Exception e){notice("Anmeldung konnte nicht dauerhaft gespeichert werden.");}
-          js("cloudResult("+JSONObject.quote(rows.toString())+")");scheduleCloud();
+          js("cloudResult("+JSONObject.quote(rows.toString())+")");scheduleCloud();pollJobs();
         });
       }catch(Exception e){runOnUiThread(()->{if(g!=generation)return;busy=false;js("cloudFailure("+JSONObject.quote("Anycubic-Anmeldung oder Verbindung fehlgeschlagen. Gespeicherte Daten bleiben erhalten.")+")");});}
     },"FarmLogin").start();
@@ -200,7 +200,7 @@ public class MainActivity extends Activity {
         if(version==null||link==null||!link.startsWith("https://github.com/Layerworkers/FarmManager/releases/tag/")){
           new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Kein öffentlich abrufbares Release gefunden. Private Testversionen sind unter GitHub Actions verfügbar.").setNegativeButton("Schließen",null).setPositiveButton("Testversionen",(d,w)->external("https://github.com/Layerworkers/FarmManager/actions")).show();return;
         }
-        if(isNewer(version,"0.8.1"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
+        if(isNewer(version,"0.9.0"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
         else notice("FarmManager ist auf dem aktuellen Release-Stand.");
       });
     },"FarmUpdates").start();
@@ -211,7 +211,91 @@ public class MainActivity extends Activity {
     try{for(int i=0;i<3;i++){int x=Integer.parseInt(a[i]),y=Integer.parseInt(b[i]);if(x!=y)return x>y;}}catch(Exception ignored){}
     return false;
  }
+ private boolean fileBusy,printBusy,jobsBusy;
+ private volatile long lastPrintAttempt;
+ private void fileList(int page){
+    if(cloud==null){js("filesError('Anycubic-Konto zuerst verbinden.')");return;}if(fileBusy){js("filesError('Andere Datei-Abfrage läuft.')");return;}
+    fileBusy=true;CloudReader c=cloud;int g=generation;
+    new Thread(()->{try{
+        JSONArray rows=c.listFiles(page);runOnUiThread(()->{fileBusy=false;if(g==generation)js("filesResult("+page+","+JSONObject.quote(rows.toString())+")");});
+    }catch(Exception e){runOnUiThread(()->{fileBusy=false;if(g==generation)js("filesError("+JSONObject.quote("Cloud-Dateiliste konnte nicht geladen werden.")+")");});}},"FarmFiles").start();
+ }
+ private void fileDetail(String id){
+    if(cloud==null||!CloudPrint.id(id)){js("fileDetailError('Datei oder Verbindung fehlt.')");return;}if(fileBusy){js("fileDetailError('Andere Datei-Abfrage läuft.')");return;}
+    fileBusy=true;CloudReader c=cloud;int g=generation;
+    new Thread(()->{try{
+        JSONObject detail=c.fileDetails(id);runOnUiThread(()->{fileBusy=false;if(g==generation)js("fileDetailResult("+JSONObject.quote(detail.toString())+")");});
+    }catch(Exception e){runOnUiThread(()->{fileBusy=false;if(g==generation)js("fileDetailError("+JSONObject.quote(e instanceof IOException?e.getMessage():"Dateidetails nicht verfügbar.")+")");});}},"FarmFileDetail").start();
+ }
+ private void prepareStart(String printer,String file,String mapping,boolean verified){
+    if(cloud==null||!CloudPrint.id(printer)||!CloudPrint.id(file)||!verified||mapping==null||mapping.length()>1024){notice("Druckdaten und Bestätigung prüfen.");return;}
+    if(printBusy||(lastPrintAttempt!=0&&android.os.SystemClock.elapsedRealtime()-lastPrintAttempt<30000)){notice("Ein Druckstart wird geprüft oder wurde gerade gesendet.");return;}
+    final JSONArray slots;try{slots=new JSONArray(mapping);}catch(Exception e){notice("Ungültige ACE-Auswahl.");return;}
+    if(!PrintMonitor.selected(this).contains(printer)){notice("Drucker ist nicht in FarmManager ausgewählt.");return;}
+    printBusy=true;CloudReader c=cloud;int g=generation;
+    new Thread(()->{try{
+      JSONObject plan=c.preparePrint(printer,file,slots);
+      runOnUiThread(()->{
+        if(g!=generation||!foreground){printBusy=false;return;}
+        String msg=plan.optString("file")+"\nDrucker: "+plan.optString("printer")+" ("+plan.optString("model")+")\nProfil: "+plan.optString("profile","")+
+          "\n"+("unknown".equals(plan.optString("compatibility"))?"Modell nicht automatisch bestätigt. Nur fortfahren, wenn du das genaue Slicer-Profil geprüft hast.":"Modellzuordnung geprüft.")+
+          "\n\nDruckbett frei? Richtige Düse und Filament eingelegt? Drucker und Umgebung sicher? Der Drucker kann sich erhitzen und bewegen.";
+        AlertDialog confirm=new AlertDialog.Builder(this).setTitle("Druck verbindlich starten?").setMessage(msg)
+          .setNegativeButton("Abbrechen",(d,w)->printBusy=false)
+          .setPositiveButton("Druck starten",(d,w)->sendConfirmed(c,g,printer,file,slots,plan)).create();
+        confirm.setOnCancelListener(d->printBusy=false);confirm.show();
+      });
+    }catch(Exception e){runOnUiThread(()->{printBusy=false;if(g==generation)notice(e instanceof IOException?e.getMessage():"Druckprüfung fehlgeschlagen.");});}},"FarmPrintCheck").start();
+ }
+ private void sendConfirmed(CloudReader c,int g,String printer,String file,JSONArray slots,JSONObject plan){
+    if(g!=generation||!foreground){printBusy=false;return;}
+    new Thread(()->{
+      boolean sent=false;String message;
+      try{
+        JSONObject fresh=c.preparePrint(printer,file,slots);
+        if(!fresh.toString().equals(plan.toString()))throw new IOException("Druckerdaten oder Filamentauswahl wurden geändert. Bitte erneut prüfen.");
+        if(g!=generation||!foreground)throw new IOException("Druckstart abgebrochen.");
+        sent=true;lastPrintAttempt=android.os.SystemClock.elapsedRealtime();c.submitPrint(fresh.getJSONObject("order"));
+        message="Druckauftrag an Anycubic gesendet. Der Drucker muss den Start noch bestätigen.";
+      }catch(Exception e){message=sent?"Keine eindeutige Startbestätigung. Bitte zuerst den Drucker prüfen, nicht erneut starten.":e instanceof IOException?e.getMessage():"Druckstart fehlgeschlagen.";}
+      final String result=message;
+      runOnUiThread(()->{printBusy=false;if(g==generation){js("printSent("+JSONObject.quote(result)+")");refresh(false);pollJobs();}});
+    },"FarmPrintStart").start();
+ }
+ private void pollJobs(){
+    if(cloud==null||jobsBusy)return;jobsBusy=true;CloudReader c=cloud;int g=generation;
+    new Thread(()->{try{
+      JSONArray rows=c.jobs(),safe=new JSONArray();Set<String> ids=PrintMonitor.selected(this);
+      if(g==generation)PrintMonitor.report(this,rows);
+      for(int i=0;i<rows.length();i++){
+        JSONObject j=rows.optJSONObject(i);if(j==null||!ids.contains(j.optString("printer_id","")))continue;
+        JSONObject s=new JSONObject();for(String k:new String[]{"id","printer_id","gcode_name","printer_name","reason"})s.put(k,CloudPrint.text(j,k,""));
+        for(String k:new String[]{"print_status","pause","progress","remain_time","print_time"}){int n=j.optInt(k,-1);if(n>=0)s.put(k,n);}
+        safe.put(s);
+      }
+      runOnUiThread(()->{jobsBusy=false;if(g==generation)js("printJobsResult("+JSONObject.quote(safe.toString())+")");});
+    }catch(Exception e){runOnUiThread(()->{jobsBusy=false;if(g==generation)js("printJobsError()");});}},"FarmJobs").start();
+ }
+ private void enablePrintNotifications(boolean value){
+    if(!value){PrintMonitor.setEnabled(this,false);js("notificationState(false)");return;}
+    if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+      requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},88);return;
+    }
+    if(!PrintMonitor.permitted(this)){notice("Benachrichtigungen in den Android-App-Einstellungen erlauben.");js("notificationState(false)");return;}
+    PrintMonitor.setEnabled(this,true);js("notificationState(true)");pollJobs();
+ }
+ @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
+    super.onRequestPermissionsResult(code,p,grants);
+    if(code==88){if(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)enablePrintNotifications(true);else js("notificationState(false)");}
+ }
  public class Bridge{
+ @JavascriptInterface public void listCloudFiles(int page){runOnUiThread(()->fileList(page));}
+ @JavascriptInterface public void cloudFileDetail(String id){runOnUiThread(()->fileDetail(id));}
+ @JavascriptInterface public void prepareCloudPrint(String printer,String file,String mapping,boolean verified){runOnUiThread(()->prepareStart(printer,file,mapping,verified));}
+ @JavascriptInterface public void refreshPrintJobs(){runOnUiThread(MainActivity.this::pollJobs);}
+ @JavascriptInterface public boolean notificationsEnabled(){return PrintMonitor.enabled(MainActivity.this)&&PrintMonitor.permitted(MainActivity.this);}
+ @JavascriptInterface public void setPrintNotifications(boolean value){runOnUiThread(()->enablePrintNotifications(value));}
+
  @JavascriptInterface public void checkUpdates(){runOnUiThread(MainActivity.this::checkUpdates);}
 
  @JavascriptInterface public void ready(){runOnUiThread(()->{if(pageReady)return;pageReady=true;enableNfc(false);restoreSession(false);});}
@@ -233,7 +317,7 @@ public class MainActivity extends Activity {
  });}
  @JavascriptInterface public void configureCloud(){runOnUiThread(MainActivity.this::configure);}
  @JavascriptInterface public void refreshCloud(){runOnUiThread(()->refresh(false));}
- @JavascriptInterface public void disconnectCloud(){runOnUiThread(()->{generation++;busy=false;cloud=null;secrets.remove("anycubic");cloudTimer.removeCallbacks(poll);if(cameraViewer!=null)cameraViewer.dismiss();android.webkit.CookieManager.getInstance().removeAllCookies(null);android.webkit.WebStorage.getInstance().deleteOrigin("https://cloud-universe.anycubic.com");android.webkit.WebStorage.getInstance().deleteOrigin("https://uc.makeronline.com");js("cloudDisconnected()");});}
+ @JavascriptInterface public void disconnectCloud(){runOnUiThread(()->{generation++;busy=false;cloud=null;secrets.remove("anycubic");PrintMonitor.reset(MainActivity.this);cloudTimer.removeCallbacks(poll);if(cameraViewer!=null)cameraViewer.dismiss();android.webkit.CookieManager.getInstance().removeAllCookies(null);android.webkit.WebStorage.getInstance().deleteOrigin("https://cloud-universe.anycubic.com");android.webkit.WebStorage.getInstance().deleteOrigin("https://uc.makeronline.com");js("cloudDisconnected()");});}
  @JavascriptInterface public void openOfficialApp(){runOnUiThread(MainActivity.this::official);}
  @JavascriptInterface public void openCloud(){runOnUiThread(()->external("https://cloud-universe.anycubic.com/"));}
  @JavascriptInterface public void openCamera(String url){runOnUiThread(()->{try{Uri u=Uri.parse(url);if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null)throw new IllegalArgumentException();new AlertDialog.Builder(MainActivity.this).setTitle("Kameralink öffnen").setMessage(u.getHost()+" – externe App").setNegativeButton("Abbrechen",null).setPositiveButton("Öffnen",(d,w)->external(url)).show();}catch(Exception e){notice("Gültige HTTPS-Adresse erforderlich.");}});}
