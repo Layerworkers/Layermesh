@@ -58,7 +58,8 @@ jobs:
       - run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
       - run: cp app/build/outputs/apk/debug/app-debug.apk FarmManager-v0.8.apk
       - name: Verify APK certificate
-        run: "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs FarmManager-v0.8.apk
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs FarmManager-v0.8.apk
       - uses: actions/upload-artifact@v4
         with:
           name: FarmManager-APK
