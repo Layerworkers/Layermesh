@@ -103,3 +103,16 @@ test('Google removed, no recovery secret exposed in normal registration',async()
  assert.equal(b.status,201);assert.equal(b.loginKey,undefined);assert.equal(b.user.admin,false);
  assert.notEqual((await r('google/start','POST',{},b.session)).status,200);
 });
+
+test('account recovery page and current auth capability',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ assert.equal((await r('health')).passwordLogin,true);
+ let page=await worker.fetch(new Request('https://test.example/recover'),env);
+ assert.equal(page.status,200);assert.match(await page.text(),/Bestehendes Konto wiederherstellen/);
+ let script=await worker.fetch(new Request('https://test.example/recover.js'),env);
+ assert.equal(script.status,200);assert.match(await script.text(),/600000/);
+ const j=await r('link-credentials','POST',{username:'owner',verifier:'f'.repeat(64),loginKey:a.loginKey},a.session);
+ assert.equal(j.user.admin,true);
+ assert.equal((await r('password-login','POST',{username:'owner',verifier:'f'.repeat(64)})).user.id,a.user.id);
+});

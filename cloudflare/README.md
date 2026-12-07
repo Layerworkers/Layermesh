@@ -52,3 +52,7 @@ Google Cloud Console → Google Auth Platform → OAuth-Client vom Typ Webanwend
 
 ## 1.0.5
 Google OAuth entfernt; Kontoanmeldung verpflichtend. Registrierung per Benutzername/Passwort. Einrichtungsassistent in Android. LAN-Verbindungen bleiben gerätelokal, Zugangsdaten nicht in D1. Bambu MQTT/TLS mit expliziter Erstbestätigung und SHA-256-Zertifikat-Pinning, nur Statusanfrage; Snapmaker U1 über Moonraker (7125 bzw. 80 je nach Firmware). Kein echter Hardwaretest vorhanden. Private Testsignatur, Passwort-Recovery und abschließendes Security-Review bleiben Release-Blocker.
+
+## Konto wiederherstellen
+
+`/recover` ermöglicht Benutzern mit bereits vorhandenen Zugangsschlüsseln die Passwort-Neuvergabe über die bestehende Authentifizierung. Der Schlüssel wird nicht neu erzeugt; Administratoridentität und Farmen bleiben erhalten. `/v1/health` meldet `api:2` und `passwordLogin:true`, um alte Deployments zu erkennen. Aktualisierte Worker müssen tatsächlich bereitgestellt werden. Windows verwendet denselben PBKDF2-Verifier und dieselben Farm-APIs; die Sitzung ist nur im Arbeitsspeicher. Keine Windows-Hardwareadapter in dieser Version.

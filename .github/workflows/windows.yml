@@ -1,0 +1,30 @@
+name: Layer Mesh Windows
+on:
+  push:
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish standalone Windows x64 executable
+        run: dotnet publish windows/LayerMesh.csproj -c Release -r win-x64 --self-contained true -o out -p:DebugType=none -p:DebugSymbols=false
+      - name: Name executable
+        shell: pwsh
+        run: |
+          Copy-Item out/Layer-Mesh.exe Layer-Mesh-Windows-x64.exe
+          Get-FileHash Layer-Mesh-Windows-x64.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Layer-Mesh-Windows-x64
+          path: Layer-Mesh-Windows-x64.exe
+          if-no-files-found: error
+          retention-days: 30

@@ -1,6 +1,7 @@
 import {schema,seedTutorials} from './schema.mjs';
 import {setupPage,setupScript} from './setup.mjs';
 import {adminPage,adminScript} from './admin.mjs';
+import {recoverPage,recoverScript} from './recover.mjs';
 
 const MAX_BODY=32768, SESSION_MS=30*86400000, INVITE_MS=7*86400000;
 const encoder=new TextEncoder();
@@ -251,10 +252,12 @@ async function handle(req,env){
  if(method==='GET'&&url.pathname==='/setup.js')return setupScript();
  if(method==='GET'&&url.pathname==='/admin')return adminPage();
  if(method==='GET'&&url.pathname==='/admin.js')return adminScript();
+ if(method==='GET'&&url.pathname==='/recover')return recoverPage();
+ if(method==='GET'&&url.pathname==='/recover.js')return recoverScript();
  if(!db)fail(503,'D1-Datenbank nicht verbunden.');
  if(method==='GET'&&url.pathname==='/v1/health'){
    let initialized=false;try{initialized=!!await one(db,'SELECT id FROM setup WHERE id=1');}catch{}
-   return json({service:'layermesh-cloud',api:1,initialized});
+   return json({service:'layermesh-cloud',api:2,initialized,passwordLogin:true});
  }
  if(method==='POST'&&url.pathname==='/v1/setup')return setup(req,env);
  // Do not run costly DDL on normal public requests.
