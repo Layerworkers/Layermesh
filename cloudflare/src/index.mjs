@@ -1,9 +1,10 @@
 import {schema,seedTutorials} from './schema.mjs';
 import {setupPage,setupScript} from './setup.mjs';
+import {adminPage,adminScript} from './admin.mjs';
 
 const MAX_BODY=32768, SESSION_MS=30*86400000, INVITE_MS=7*86400000;
 const encoder=new TextEncoder();
-const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Strict-Transport-Security':'max-age=31536000'}});
 class ApiError extends Error{constructor(status,message){super(message);this.status=status;}}
 const fail=(s,m)=>{throw new ApiError(s,m);};
 const now=()=>Date.now();
@@ -29,7 +30,7 @@ async function body(req){
 }
 async function auth(req,db){
  let token=key(bearer(req),'fms_');
- let u=await one(db,'SELECT u.id,u.name,u.admin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires_at>?',await hash(token),now());
+ let u=await one(db,'SELECT u.id,u.name,CASE WHEN u.id=(SELECT user_id FROM setup WHERE id=1) THEN 1 ELSE 0 END AS admin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires_at>?',await hash(token),now());
  if(!u)fail(401,'Sitzung abgelaufen. Bitte erneut anmelden.');return u;
 }
 async function issue(db,user){
@@ -48,6 +49,7 @@ async function initialize(db){
  await db.batch(seedTutorials.map(t=>stmt(db,'INSERT OR IGNORE INTO tutorials(id,title,steps,published,updated_at) VALUES(?,?,?,1,?)',t.id,t.title,JSON.stringify(t.steps),now())));
 }
 async function setup(req,env){
+ if(await one(env.DB,'SELECT id FROM setup WHERE id=1').catch(()=>null))fail(409,'Einrichtung dauerhaft abgeschlossen.');
  const secret=env.SETUP_SECRET||'', supplied=bearer(req);
  if(secret.length<32||supplied.length>256||!await equal(secret,supplied))fail(403,'Einrichtung nicht freigegeben.');
  const v=await body(req),name=text(v.name,64,'Name'),farmName=text(v.farm,80,'Farmname'),db=env.DB;
@@ -64,7 +66,7 @@ async function setup(req,env){
 }
 async function login(req,db){
  const v=await body(req),secret=key(v.loginKey,'fmkey_');
- const user=await one(db,'SELECT id,name,admin FROM users WHERE key_hash=?',await hash(secret));
+ const user=await one(db,'SELECT id,name,CASE WHEN id=(SELECT user_id FROM setup WHERE id=1) THEN 1 ELSE 0 END AS admin FROM users WHERE key_hash=?',await hash(secret));
  if(!user)fail(401,'Zugangsdaten ungültig.');return json(await issue(db,user));
 }
 async function join(req,db){
@@ -205,12 +207,14 @@ async function tutorials(req,db,user,p){
 }
 async function handle(req,env){
  const url=new URL(req.url),p=url.pathname.split('/').filter(Boolean),method=req.method,db=env.DB;
- if(method==='GET'&&(url.pathname==='/'||url.pathname==='/setup'))return setupPage();
+ if(method==='GET'&&url.pathname==='/')return setupPage();
  if(method==='GET'&&url.pathname==='/setup.js')return setupScript();
+ if(method==='GET'&&url.pathname==='/admin')return adminPage();
+ if(method==='GET'&&url.pathname==='/admin.js')return adminScript();
  if(!db)fail(503,'D1-Datenbank nicht verbunden.');
  if(method==='GET'&&url.pathname==='/v1/health'){
    let initialized=false;try{initialized=!!await one(db,'SELECT id FROM setup WHERE id=1');}catch{}
-   return json({service:'farmmanager-api',api:1,initialized});
+   return json({service:'layermesh-cloud',api:1,initialized});
  }
  if(method==='POST'&&url.pathname==='/v1/setup')return setup(req,env);
  // Do not run costly DDL on normal public requests.
@@ -222,7 +226,25 @@ async function handle(req,env){
  const user=await auth(req,db);
  if(method==='GET'&&url.pathname==='/v1/me')return json({id:user.id,name:user.name,admin:!!user.admin});
  if(method==='POST'&&url.pathname==='/v1/logout'){await exec(db,'DELETE FROM sessions WHERE hash=?',await hash(bearer(req)));return json({ok:true});}
+ if(method==='POST'&&url.pathname==='/v1/rotate-key'){
+   const v=await body(req),old=await hash(key(v.loginKey,'fmkey_'));
+   if(!await one(db,'SELECT id FROM users WHERE id=? AND key_hash=?',user.id,old))fail(401,'Aktueller Zugangsschlüssel erforderlich.');
+   const next=random('fmkey_');const results=await db.batch([stmt(db,'DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND key_hash=?)',user.id,user.id,old),stmt(db,'UPDATE users SET key_hash=? WHERE id=? AND key_hash=?',await hash(next),user.id,old)]);
+   if(!changed(results[1]))fail(409,'Schlüssel wurde inzwischen geändert.');
+   return json({loginKey:next,...await issue(db,user)});
+ }
  if(p[1]==='farms')return farmRoute(req,db,user,url,p);
+ if(p[1]==='my'&&p[2]==='tickets')return ticketRoute(req,db,{...user,admin:0},[p[0],...p.slice(2)]);
+ if(p[1]==='admin'){
+   if(!user.admin)fail(403,'Nur der ursprüngliche Administrator hat Zugriff.');
+   if(method==='GET'&&p[2]==='dashboard'&&p.length===3){
+     let counts={};for(const table of ['users','farms','tickets','tutorials'])counts[table]=(await one(db,'SELECT COUNT(*) AS n FROM '+table)).n;
+     return json({counts,tickets:await many(db,'SELECT id,title,status,updated_at FROM tickets ORDER BY updated_at DESC LIMIT 100'),tutorials:(await many(db,'SELECT id,title,steps,published,updated_at FROM tutorials ORDER BY id LIMIT 100')).map(r=>({...r,steps:JSON.parse(r.steps)}))});
+   }
+   if(p[2]==='tickets')return ticketRoute(req,db,user,[p[0],...p.slice(2)]);
+   if(p[2]==='tutorials')return tutorials(req,db,user,[p[0],...p.slice(2)]);
+   fail(404,'Unbekannte Adminaktion.');
+ }
  if(p[1]==='tickets')return ticketRoute(req,db,user,p);
  if(p[1]==='tutorials')return tutorials(req,db,user,p);
  fail(404,'Nicht gefunden.');

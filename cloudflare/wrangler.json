@@ -1,5 +1,5 @@
 {
-  "name": "farmmanager-api",
+  "name": "layermesh-cloud",
   "main": "src/index.mjs",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
@@ -8,5 +8,6 @@
       "binding": "DB",
       "database_name": "farmmanager-data"
     }
-  ]
+  ],
+  "preview_urls": false
 }

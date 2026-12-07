@@ -48,3 +48,28 @@ test('setup, invite-only account, permissions, revision conflicts, support and t
  assert.equal((await r('logout','POST',undefined,b.session)).status,200);
  assert.equal((await r('me','GET',undefined,b.session)).status,401);
 });
+
+test('only initial administrator, forged admin flag, private tickets, no setup replay, rotate credentials',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ delete env.SETUP_SECRET;
+ assert.equal((await r('setup','POST',{name:'Attacker',farm:'Other'},'any')).status,409);
+ let inv=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const b=await r('join','POST',{name:'Member',invite:inv.invite,admin:true},'');
+ assert.equal(b.user.admin,false);
+ assert.equal((await r('admin/dashboard','GET',undefined,b.session)).status,403);
+ assert.equal((await r('admin/dashboard')).status,401);
+ // Even a corrupted legacy admin flag is not an entitlement.
+ await env.DB.prepare('UPDATE users SET admin=1 WHERE id=?').bind(b.user.id).run();
+ assert.equal((await r('me','GET',undefined,b.session)).admin,false);
+ assert.equal((await r('login','POST',{loginKey:b.loginKey})).user.admin,false);
+ assert.equal((await r('admin/dashboard','GET',undefined,b.session)).status,403);
+ assert.equal((await r('admin/dashboard','GET',undefined,a.session)).status,200);
+ await r('my/tickets','POST',{title:'Private',message:'Question'},b.session);
+ assert.equal((await r('my/tickets','GET',undefined,a.session)).tickets.length,0);
+ assert.equal((await r('admin/dashboard','GET',undefined,a.session)).tickets.length,1);
+ let rotated=await r('rotate-key','POST',{loginKey:a.loginKey},a.session);
+ assert.equal(rotated.status,200);assert.equal((await r('me','GET',undefined,a.session)).status,401);
+ assert.equal((await r('login','POST',{loginKey:a.loginKey})).status,401);
+ assert.equal((await r('me','GET',undefined,rotated.session)).admin,true);
+});

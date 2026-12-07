@@ -33,3 +33,7 @@ Support ohne Anhänge; Antworten und veröffentlichte Tutorials sind über API �
 ## Tests
 
 `cd cloudflare && npm test` (Node 22+). Tests laufen gegen SQLite mit einem D1-Adapter; kein Ersatz für einen echten Cloudflare-End-to-End-Test.
+
+## Sicherheitsupdate nach Einrichtung
+
+Die öffentliche Setup-Seite enthält kein Admin-Erstellungsformular mehr. `/v1/setup` wird nach dem ersten Setup auch mit dem richtigen Secret abgewiesen. `SETUP_SECRET` in Cloudflare nach Einrichtung löschen. Nur die in `setup.user_id` festgeschriebene Identität erhält Admin-Berechtigung; Farm-Eigentümer oder ein manipuliertes `users.admin`-Feld können diese nicht erteilen. `/admin` ist eine separate Browser-Anmeldung, alle Admin-Daten werden erst über authentifizierte API-Routen geladen. `/v1/my/tickets` beschränkt auch beim Administrator die normale App auf eigene Anfragen. `/v1/rotate-key` verlangt aktuellen Schlüssel und Session und widerruft bestehende Sitzungen. Kein öffentliches Account-Recovery, Rate Limits und externer Sicherheitstest stehen noch aus. Bestehende D1-Datenbank farmmanager-data und Worker-Bindung beibehalten.
