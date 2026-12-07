@@ -25,16 +25,43 @@ jobs:
           node --check /tmp/farmmanager.js
       - name: Test device management and ACE UI
         run: node tests/printer-ui.cjs
-      - name: Cache debug signing key for future updates
+      - name: Restore private test signing key
+        if: github.event.repository.private && vars.FARMMANAGER_RELEASE_SIGNING != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: farmmanager-android-debug-signing-v1
+          key: farmmanager-private-test-signing-v2
+      - name: Prepare signing
+        env:
+          RELEASE_KEY_B64: ${{ secrets.FARMMANAGER_KEYSTORE_B64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.FARMMANAGER_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.FARMMANAGER_KEY_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ vars.FARMMANAGER_KEY_ALIAS }}
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ -n "$RELEASE_KEY_B64" ]; then
+            printf '%s' "$RELEASE_KEY_B64" | base64 -d > "$RUNNER_TEMP/farmmanager-release.jks"
+            echo "FARM_RELEASE_FILE=$RUNNER_TEMP/farmmanager-release.jks" >> "$GITHUB_ENV"
+            echo "FARM_RELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "FARM_RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "FARM_RELEASE_ALIAS=${RELEASE_KEY_ALIAS:-farmmanager}" >> "$GITHUB_ENV"
+          else
+            if [ "${{ github.event.repository.private }}" != "true" ]; then
+              echo "Public builds require a release key configured as a repository secret."
+              exit 1
+            fi
+            if [ ! -f "$HOME/.android/debug.keystore" ]; then
+              keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=FarmManager Private Test,O=FarmManager,C=DE"
+            fi
+            echo "FARM_TEST_KEY=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          fi
       - run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
-      - run: cp app/build/outputs/apk/debug/app-debug.apk FarmManager-v0.7.apk
+      - run: cp app/build/outputs/apk/debug/app-debug.apk FarmManager-v0.8.apk
+      - name: Verify APK certificate
+        run: "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs FarmManager-v0.8.apk
       - uses: actions/upload-artifact@v4
         with:
           name: FarmManager-APK
-          path: FarmManager-v0.7.apk
+          path: FarmManager-v0.8.apk
           if-no-files-found: error
           retention-days: 30

@@ -1,3 +1,29 @@
-# FarmManager 0.7
+# FarmManager
 
-Android: Kobra 4/S1 Cloud-Verbindung, lokales Filamentlager, QR/NFC, Kostenrechner und Etiketten. Neu: lokale Drucker löschen, Cloud-Drucker ausblenden und wieder einblenden, leere Standarddrucker bei Migration entfernen, ACE-Telemetrie (Material, Farbe, SKU und Erkennungsart) automatisch anzeigen, Lagerrolle aus ACE-Daten mit eigenen Gewichts-/Preiswerten anlegen, Kamera-Icon mit eingebettetem Video und Vollbild, explizite Lichtbefehle, nativer QR-Scanner mit Berechtigung und Taschenlampe. Ein Cloud-Drucker wird nur aus FarmManager entfernt, nicht aus dem Anycubic-Konto. Live-Kamera, QR-Hardware und Licht auf Kobra 4/S1 noch nicht auf echten Geräten getestet. Licht nutzt Protokolltyp 2 für S1, sonst dokumentierten Fallback 1; Cloud-Quittung ist keine Zustandsbestätigung. Keine erfundenen Grammwerte oder Herstellerdaten. Aktive Cloud-Sitzung und Streaming wie in 0.6, kein externer Server. Quelle: https://github.com/Nino6689/anycubic-cloud-client/blob/main/docs/PROTOCOL.md. APK über Actions; Debug-Signatur gegenüber 0.6 kann abweichen; vor Deinstallation JSON-Export. Keine dauerhafte Garantie für GitHub-Cache oder Anycubic-Drittanbieter-API.
+Android-Anwendung zur Verwaltung von 3D-Druckern, Filamentrollen, Druckkosten und Projekten.
+
+## Funktionen
+
+- Druckerübersicht mit Status und Temperaturen
+- Anycubic-Kontoverbindung, ACE-Daten und Kamera (modellabhängig)
+- Moonraker und OctoPrint: Statusabfrage im Netzwerk
+- Filamentlager, NFC-Zuordnung und QR-Etiketten
+- Kostenrechner, Druckhistorie, Sicherung und Wiederherstellung
+
+## Einrichtung
+
+Eine APK aus dem gewünschten Build installieren. In der App unter Hilfe & Tutorial stehen die ersten Schritte. Drucker über das entsprechende Verbindungsprofil hinzufügen. Nicht unterstützte Modelle lassen sich manuell verwalten. Anycubic verwendet eine inoffizielle Schnittstelle; LAN-Anbindungen hängen von Firmware und Serverkonfiguration ab. HTTPS bevorzugen. Lokale HTTP-Verbindungen übertragen API-Schlüssel unverschlüsselt; nur vertrauenswürdige private Netze nutzen.
+
+## Entwicklung
+
+Android SDK 35, JDK 17, Gradle 8.9. `gradle :app:testDebugUnitTest :app:assembleDebug` und `node tests/printer-ui.cjs`. Die Oberfläche liegt in `app/src/main/assets/index.html`; neue Druckeradapter werden in `PrinterAdapters.java` ergänzt. Sitzungstoken und API-Schlüssel werden mit Android Keystore verschlüsselt, nicht in JSON-Sicherungen exportiert.
+
+## Updates und Veröffentlichung
+
+Die Paket-ID und das Signaturzertifikat müssen bei Updates identisch bleiben. Vor einem Wechsel der Signatur eine JSON-Sicherung exportieren. Private Test-Builds verwenden eine temporär wiederverwendbare Testsignatur. **Vor Veröffentlichung** eine eigene dauerhaft gesicherte Release-Signatur konfigurieren (siehe `docs/RELEASE.md`), private Test-Caches löschen und die Lizenz sowie Drittanbieter-Hinweise prüfen. Die Testsignatur darf nicht als öffentliche Release-Signatur verwendet werden. Keine Anmeldedaten oder Signaturschlüssel committen.
+
+## Schnittstellen
+
+- [Anycubic-Protokoll](https://github.com/Nino6689/anycubic-cloud-client/blob/main/docs/PROTOCOL.md)
+- [Moonraker API](https://moonraker.readthedocs.io/en/latest/external_api/printer/)
+- [OctoPrint API](https://docs.octoprint.org/en/master/api/printer.html)
