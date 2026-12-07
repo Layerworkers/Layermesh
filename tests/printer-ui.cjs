@@ -10,3 +10,13 @@ vm.runInContext('removePrinter(1); importCloudPrinters(cloudState.rows)',context
 vm.runInContext("restorePrinter('123')",context);assert.equal(context.state.printers.length,2);
 assert(h.includes('inlineCameraHost'));assert(h.includes('positionCamera(activeCamera'));assert(h.includes('createFromAce(i,k)'));
 console.log('Printer removal, default migration, hide/restore, ACE capacity passed');
+
+assert(!h.includes('function printerLight('));
+assert(h.includes('FarmAndroid.getLocalData()'));
+assert(h.includes('FarmAndroid.saveLocalData(raw)'));
+const nfcContext=vm.createContext({state:{spools:[{id:'FM-0001',tag:'AA:BB:01',name:'White'},{id:'FM-0002',tag:'CCDD02',name:'Black'}]}});
+vm.runInContext(section('function normTag(v){','function handleNfc('),nfcContext);
+assert.equal(vm.runInContext("matchTag('', 'aabb01').id",nfcContext),'FM-0001');
+assert.equal(vm.runInContext("matchTag('fm-0002','').id",nfcContext),'FM-0002');
+assert.equal(vm.runInContext("matchTag('', 'UNKNOWN')",nfcContext),undefined);
+console.log('NFC tag normalization and persistent storage wiring passed');

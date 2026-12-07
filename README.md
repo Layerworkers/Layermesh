@@ -20,7 +20,7 @@ Android SDK 35, JDK 17, Gradle 8.9. `gradle :app:testDebugUnitTest :app:assemble
 
 ## Updates und Veröffentlichung
 
-Die Paket-ID und das Signaturzertifikat müssen bei Updates identisch bleiben. Vor einem Wechsel der Signatur eine JSON-Sicherung exportieren. Private Test-Builds verwenden eine temporär wiederverwendbare Testsignatur. **Vor Veröffentlichung** eine eigene dauerhaft gesicherte Release-Signatur konfigurieren (siehe `docs/RELEASE.md`), private Test-Caches löschen und die Lizenz sowie Drittanbieter-Hinweise prüfen. Die Testsignatur darf nicht als öffentliche Release-Signatur verwendet werden. Keine Anmeldedaten oder Signaturschlüssel committen.
+Die Paket-ID und das Signaturzertifikat müssen bei Updates identisch bleiben. Vor einem Wechsel der Signatur eine JSON-Sicherung exportieren. Private Test-Builds verwenden eine zwischengespeicherte Testsignatur. Der Workflow verweigert eine APK, wenn dieser Schlüssel fehlt oder sein Zertifikat abweicht. Für dauerhaft verfügbare Updates ist eine gesicherte Release-Signatur erforderlich. **Vor Veröffentlichung** eine eigene dauerhaft gesicherte Release-Signatur konfigurieren (siehe `docs/RELEASE.md`), private Test-Caches löschen und die Lizenz sowie Drittanbieter-Hinweise prüfen. Die Testsignatur darf nicht als öffentliche Release-Signatur verwendet werden. Keine Anmeldedaten oder Signaturschlüssel committen.
 
 ## Schnittstellen
 

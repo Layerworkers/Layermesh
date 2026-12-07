@@ -170,7 +170,7 @@ public class MainActivity extends Activity {
     android.widget.TextView help=new android.widget.TextView(this);help.setText("API-Schlüssel für "+protocol+". Bei HTTP werden Zugangsdaten im lokalen Netzwerk unverschlüsselt übertragen. Nur in einem vertrauenswürdigen WLAN nutzen. HTTPS ist vorzuziehen.");box.addView(help);
     android.widget.EditText key=field(box,"API-Schlüssel (falls erforderlich)",true);
     AlertDialog d=new AlertDialog.Builder(this).setTitle("Druckerverbindung").setView(box).setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",(dlg,w)->{
-      try{secrets.put("local_"+id,key.getText().toString().trim());localRead(id,protocol,address);}catch(Exception e){notice("API-Schlüssel konnte nicht gespeichert werden.");}
+      try{JSONObject config=new JSONObject();config.put("address",PrinterAdapters.endpoint(address).toString());config.put("protocol",protocol);config.put("key",key.getText().toString().trim());secrets.put("local_"+id,config.toString());localRead(id,protocol,address);}catch(Exception e){notice("API-Schlüssel konnte nicht gespeichert werden.");}
     }).create();d.setOnShowListener(v->d.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE));d.show();
  }
  private boolean validLocal(String id,String protocol){return id!=null&&id.matches("LP-[A-Za-z0-9-]{1,80}")&&("moonraker".equals(protocol)||"octoprint".equals(protocol));}
@@ -178,13 +178,42 @@ public class MainActivity extends Activity {
     if(!validLocal(id,protocol)||address==null||address.length()>300||!localBusy.add(id))return;
     localExecutor.execute(()->{
       JSONObject result;
-      try{String key=secrets.get("local_"+id);result=PrinterAdapters.read(protocol,address,key);}
+      try{String key="";String stored=secrets.get("local_"+id);if(stored!=null){JSONObject cfg=new JSONObject(stored);if(protocol.equals(cfg.optString("protocol"))&&PrinterAdapters.endpoint(address).toString().equals(cfg.optString("address")))key=cfg.optString("key","");}result=PrinterAdapters.read(protocol,address,key);}
       catch(Exception e){result=new JSONObject();try{result.put("online",2);result.put("busy",-1);result.put("error","Verbindung nicht verfügbar. Adresse, WLAN und API-Schlüssel prüfen.");}catch(Exception ignored){}}
       final String payload=result.toString();
       runOnUiThread(()->{localBusy.remove(id);js("localResult("+JSONObject.quote(id)+","+JSONObject.quote(payload)+")");});
     });
  }
+ private boolean checkingUpdate;
+ private void checkUpdates(){
+    if(checkingUpdate)return;checkingUpdate=true;notice("Updates werden gesucht.");
+    new Thread(()->{
+      String tag=null,url=null;
+      try{
+        java.net.URI root=new java.net.URI("https://api.github.com");
+        JSONObject latest=PrinterAdapters.get(root,"/repos/Layerworkers/FarmManager/releases/latest","");
+        tag=latest.optString("tag_name","");url=latest.optString("html_url","");
+      }catch(Exception ignored){}
+      final String version=tag,link=url;
+      runOnUiThread(()->{
+        checkingUpdate=false;
+        if(version==null||link==null||!link.startsWith("https://github.com/Layerworkers/FarmManager/releases/tag/")){
+          new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Kein öffentlich abrufbares Release gefunden. Private Testversionen sind unter GitHub Actions verfügbar.").setNegativeButton("Schließen",null).setPositiveButton("Testversionen",(d,w)->external("https://github.com/Layerworkers/FarmManager/actions")).show();return;
+        }
+        if(isNewer(version,"0.8.1"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
+        else notice("FarmManager ist auf dem aktuellen Release-Stand.");
+      });
+    },"FarmUpdates").start();
+ }
+ private boolean isNewer(String found,String installed){
+    if(found==null||!found.matches("v?[0-9]+\\.[0-9]+\\.[0-9]+"))return false;
+    String[] a=found.replaceFirst("^v","").split("\\."),b=installed.split("\\.");
+    try{for(int i=0;i<3;i++){int x=Integer.parseInt(a[i]),y=Integer.parseInt(b[i]);if(x!=y)return x>y;}}catch(Exception ignored){}
+    return false;
+ }
  public class Bridge{
+ @JavascriptInterface public void checkUpdates(){runOnUiThread(MainActivity.this::checkUpdates);}
+
  @JavascriptInterface public void ready(){runOnUiThread(()->{if(pageReady)return;pageReady=true;enableNfc(false);restoreSession(false);});}
  @JavascriptInterface public String getLocalData(){try{return getSharedPreferences("farm_data",MODE_PRIVATE).getString("state","");}catch(Exception e){return "";}}
  @JavascriptInterface public void saveLocalData(String data){if(data==null||data.length()>5000000)return;try{JSONObject j=new JSONObject(data);if(j.optJSONArray("spools")==null||j.optJSONArray("printers")==null||j.optJSONArray("jobs")==null)return;getSharedPreferences("farm_data",MODE_PRIVATE).edit().putString("state",data).commit();}catch(Exception ignored){}}
