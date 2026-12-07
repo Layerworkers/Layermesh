@@ -66,7 +66,7 @@ sealed class MeshWindow : Form {
  FlowLayoutPanel Line(params Control[] controls){var l=new FlowLayoutPanel{AutoSize=true,WrapContents=true,MaximumSize=new Size(870,0)};l.Controls.AddRange(controls);return l;}
  TextBox Field(bool secret=false)=>new(){Width=350,UseSystemPasswordChar=secret,BackColor=panel,ForeColor=Color.White,BorderStyle=BorderStyle.FixedSingle};
  void Reset(){root.SuspendLayout();root.Controls.Clear();root.Controls.Add(TextLabel("Layer Mesh",27));root.Controls.Add(TextLabel("Deine Druckfarm. Ein Netzwerk."));status.Text="";root.Controls.Add(status);root.ResumeLayout();}
- async Task Run(Func<Task> action){if(busy)return;busy=true;try{status.Text="Verbindung …";await action;status.Text="Bereit";}catch(Exception e){status.Text=e.Message;}finally{busy=false;}}
+ async Task Run(Func<Task> action){if(busy)return;busy=true;try{status.Text="Verbindung …";await action();status.Text="Bereit";}catch(Exception e){status.Text=e.Message;}finally{busy=false;}}
  void Open(string url)=>Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
  void ShowLogin(bool reg=false){
   user=null;farms.Clear();records.Clear();grid.Rows.Clear();Reset();root.Controls.Add(TextLabel(reg?"Konto erstellen":"Anmelden",19));
