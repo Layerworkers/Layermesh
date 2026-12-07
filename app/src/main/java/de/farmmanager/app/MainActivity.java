@@ -208,30 +208,17 @@ public class MainActivity extends Activity {
  private void checkUpdates(){
     if(checkingUpdate)return;checkingUpdate=true;notice("Updates werden gesucht.");
     new Thread(()->{
-      String tag=null,url=null,apk=null;
-      try{
-        java.net.URI root=new java.net.URI("https://api.github.com");
-        JSONObject latest=PrinterAdapters.get(root,"/repos/Layerworkers/LayerMesh/releases/latest","");
-        tag=latest.optString("tag_name","");url=latest.optString("html_url","");
-        JSONArray assets=latest.optJSONArray("assets");
-        if(assets!=null)for(int i=0;i<assets.length();i++){JSONObject a=assets.optJSONObject(i);if(a==null)continue;String n=a.optString("name"),u=a.optString("browser_download_url");if(n.matches("Layer-Mesh-v[0-9]+\\.[0-9]+\\.[0-9]+\\.apk")&&u.startsWith("https://github.com/Layerworkers/LayerMesh/releases/download/")&&u.endsWith("/"+n)){apk=u;break;}}
-      }catch(Exception ignored){}
-      final String version=tag,link=url,download=apk;
+      ReleaseInfo found=null;String error=null;
+      try{found=ReleaseInfo.parse(PrinterAdapters.get(new java.net.URI("https://api.github.com"),"/repos/Layerworkers/LayerMesh/releases/latest",""));}
+      catch(Exception e){error=e.getMessage();}
+      final ReleaseInfo release=found;final String failure=error;
       runOnUiThread(()->{
         checkingUpdate=false;
-        if(version==null||link==null||!link.startsWith("https://github.com/Layerworkers/LayerMesh/releases/tag/")){
-          new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Kein öffentlich abrufbares Release gefunden. Private Testversionen sind unter GitHub Actions verfügbar.").setNegativeButton("Schließen",null).setPositiveButton("Testversionen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/actions")).show();return;
-        }
-        if(isNewer(version,"1.0.6"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton(download!=null?"APK herunterladen":"Release öffnen",(d,w)->external(download!=null?download:link)).show();
-        else notice("Layer Mesh ist auf dem aktuellen Release-Stand.");
+        if(release==null){new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Release-Prüfung fehlgeschlagen: "+(failure==null?"Unbekannter Fehler":failure)).setNegativeButton("Schließen",null).setPositiveButton("Releases öffnen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/releases")).show();return;}
+        if(ReleaseInfo.newer(release.version,"1.0.7"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
+        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.7\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
       });
     },"FarmUpdates").start();
- }
- private boolean isNewer(String found,String installed){
-    if(found==null||!found.matches("v?[0-9]+\\.[0-9]+\\.[0-9]+"))return false;
-    String[] a=found.replaceFirst("^v","").split("\\."),b=installed.split("\\.");
-    try{for(int i=0;i<3;i++){int x=Integer.parseInt(a[i]),y=Integer.parseInt(b[i]);if(x!=y)return x>y;}}catch(Exception ignored){}
-    return false;
  }
  private boolean fileBusy,printBusy,jobsBusy;
  private volatile long lastPrintAttempt;

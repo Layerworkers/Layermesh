@@ -26,3 +26,8 @@ assert(h.includes('FarmAndroid.prepareCloudPrint'));
 assert(h.includes('Slicer-Profil, Düsendurchmesser, Material und freies Druckbett geprüft'));
 assert(h.includes('FarmAndroid.setPrintNotifications'));
 console.log('Print file UI and explicit confirmation wiring present');
+
+assert(h.includes('id="printDetail"'));
+assert(h.includes("filesState.detailError=String(msg)"));
+assert(h.includes("scrollIntoView({block:'start'"));
+console.log('Cloud file selection has a visible detail panel and persistent errors');
