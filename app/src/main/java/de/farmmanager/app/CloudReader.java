@@ -1,0 +1,20 @@
+package de.farmmanager.app;
+import java.io.*;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import javax.net.ssl.HttpsURLConnection;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.*;
+import org.json.*;
+final class CloudReader {
+ private final String appId,secret,token;
+ private static final String ROOT="https://cloud-universe.anycubic.com/p/p/workbench/api";
+ private static final SecureRandom RNG=new SecureRandom();
+ CloudReader(String a,String s,String t){appId=a;secret=s;token=t;}
+ private String nonce(long millis){long ticks=millis*10000L+0x01b21dd213814000L+RNG.nextInt(10000);return new UUID(((ticks&0xffffffffL)<<32)|(((ticks>>>32)&0xffffL)<<16)|((ticks>>>48)&0xfffL)|0x1000L,(RNG.nextLong()&0x3fffffffffffffffL)|0x8000000000000000L).toString();}
+ private String sign(String ts,String n)throws Exception{byte[] dig=MessageDigest.getInstance("MD5").digest((appId+ts+"1.0.0"+secret+n+appId).getBytes(StandardCharsets.UTF_8));StringBuilder h=new StringBuilder();for(byte b:dig)h.append(String.format(Locale.ROOT,"%02x",b&255));return h.toString();}
+ private Object get(String path)throws Exception{HttpsURLConnection c=(HttpsURLConnection)new URL(ROOT+path).openConnection();try{c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(12000);c.setRequestMethod("GET");String ts=Long.toString(System.currentTimeMillis()),n=nonce(Long.parseLong(ts));String[][] headers={{"Xx-Device-Type","web"},{"Xx-Is-Cn","1"},{"Xx-Nonce",n},{"Xx-Timestamp",ts},{"Xx-Version","1.0.0"},{"Xx-Signature",sign(ts,n)},{"XX-Token",token},{"XX-LANGUAGE","US"},{"Content-Type","application/json"},{"Accept","application/json"},{"Origin","https://uc.makeronline.com"}};for(String[] h:headers)c.setRequestProperty(h[0],h[1]);if(c.getResponseCode()!=200)throw new IOException("HTTP error");ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] b=new byte[4096];int k;while((k=in.read(b))!=-1){if(out.size()+k>2000000)throw new IOException("Response too large");out.write(b,0,k);}}JSONObject envelope=new JSONObject(out.toString("UTF-8"));Object data=envelope.opt("data");if(data==null||data==JSONObject.NULL)throw new IOException("Missing data");return data;}finally{c.disconnect();}}
+ JSONArray read(boolean verify)throws Exception{if(verify){Object me=get("/user/profile/userInfo");if(!(me instanceof JSONObject)||((JSONObject)me).isNull("id"))throw new IOException("Login not confirmed");}Object list=get("/work/printer/getPrinters");if(!(list instanceof JSONArray))throw new IOException("Unexpected list");JSONArray src=(JSONArray)list,result=new JSONArray();for(int i=0;i<src.length();i++){JSONObject p=src.optJSONObject(i);if(p==null)continue;String id=p.optString("id","");if(!id.matches("[0-9]{1,20}"))continue;JSONObject info=p;boolean detail=false;try{Object d=get("/v2/printer/info?id="+id);if(d instanceof JSONObject&&id.equals(((JSONObject)d).optString("id"))){info=(JSONObject)d;detail=true;}}catch(Exception ignored){}JSONObject safe=new JSONObject();safe.put("id",id);safe.put("name",p.optString("name","Drucker"));safe.put("model",p.optString("model","Unbekannt"));safe.put("online",info.optInt("device_status",-1));safe.put("busy",info.optInt("is_printing",-1));JSONObject param=info.optJSONObject("parameter");if(param!=null){copy(param,safe,"curr_nozzle_temp","nozzle");copy(param,safe,"curr_hotbed_temp","bed");}JSONObject v=info.optJSONObject("version");if(v!=null)safe.put("firmware",v.optString("firmware_version",""));safe.put("detail",detail);result.put(safe);}return result;}
+ private static void copy(JSONObject f,JSONObject t,String k,String d)throws JSONException{double n=f.optDouble(k,Double.NaN);if(Double.isFinite(n))t.put(d,n);}
+}
