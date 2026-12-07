@@ -1,6 +1,8 @@
-# FarmManager
+# Layer Mesh
 
-Android-Anwendung zur Verwaltung von 3D-Druckern, Filamentrollen, Druckkosten und Projekten.
+**Deine 3D-Druckfarm. Ein Netzwerk.**
+
+Layer Mesh ist eine zentrale Android-App zur Verwaltung von 3D-Druckern, Filamentrollen, Druckkosten und gemeinsamen Druckfarmen. Verbinde deine Geräte, behalte den Materialbestand im Blick und organisiere deine Projekte gemeinsam mit Freunden über Layer Mesh Cloud.
 
 ## Funktionen
 
@@ -32,6 +34,12 @@ Die Paket-ID und das Signaturzertifikat müssen bei Updates identisch bleiben. V
 
 Geslicete Anycubic-Cloud-Dateien seitenweise abrufen, Dateidetails anzeigen, Drucker und ACE-Plätze auswählen. Zwei ausdrückliche Bestätigungen, aktuelle Online-/Bereitprüfung, Slicer-Modellprüfung und Materialabgleich; bei fehlenden Farbdaten oder inkompatiblen Modellen wird nicht gestartet. Cloud-Quittung ist keine bestätigte Ausführung. Keine automatischen Startwiederholungen, kein Löschen von Cloud-Dateien. Lokale Dateien/Uploads, Pause/Fortsetzen und weitere Hersteller-Startadapter sind noch nicht implementiert. Android-Benachrichtigungen für fertige/fehlgeschlagene/abgebrochene Anycubic-Aufträge in Einstellungen aktivieren. Vordergrundabfrage ca. 60 Sekunden, WorkManager im Hintergrund mindestens 15 Minuten, möglicherweise später. Kein Echtzeit-Push, keine Garantie bei Force-Stop oder abgelaufener Sitzung. Die erste Abfrage dient als Ausgangsbestand. Echte Hardware-/Konto-Tests stehen aus. Quellen: [Community-Protokoll](https://github.com/Nino6689/anycubic-cloud-client/blob/main/docs/PROTOCOL.md), [Android WorkManager](https://developer.android.com/reference/androidx/work/PeriodicWorkRequest).
 
-## Cloud backend (Beta)
+## Layer Mesh Cloud
 
-Das separate Cloudflare-Backend befindet sich unter `cloudflare/`. Siehe [Einrichtung und API](cloudflare/README.md). Die Android-App 0.9 bleibt unverändert; die Anbindung folgt erst nach Prüfung der Bereitstellung.
+Gemeinsame Farmen, Einladungen, Filament- und Druckerbestände, Projekte, Wartung, Druckhistorie, Kosten, Support und Online-Tutorials. Gemeinsame Datensätze werden direkt in D1 gespeichert und während der Ansicht regelmäßig aktualisiert. Der lokale Bestand bleibt separat; Kopieren in eine gemeinsame Farm ist freiwillig. Hersteller-Zugangsdaten werden nicht synchronisiert. Die Administratorrechte werden serverseitig geprüft.
+
+## Download und Entwicklungsstand
+
+Die Android-Testdatei `Layer-Mesh-v1.0.2.apk` steht nach erfolgreichem Build unter [Actions](https://github.com/Layerworkers/LayerMesh/actions) zur Verfügung. Vor öffentlicher Verteilung müssen die Release-Signatur, Live-Integrationstests, Datenschutz, Lizenz und Sicherheitsprüfung abgeschlossen werden. Noch keine iOS-Version, keine gemeinsame Herstellerkontensteuerung und kein automatisches APK-Update.
+
+Das Cloudflare-Backend befindet sich unter `cloudflare/`. Siehe [Einrichtung und API](cloudflare/README.md).

@@ -100,7 +100,7 @@ public class MainActivity extends Activity {
   if(loginDialog!=null)return;
   stopNfc();Dialog d=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);loginDialog=d;
   android.widget.LinearLayout root=new android.widget.LinearLayout(this);root.setOrientation(1);
-  android.widget.TextView msg=new android.widget.TextView(this);msg.setPadding(20,14,20,14);msg.setText("Offizielle Anycubic-Anmeldung. Nach dem Login auf „Drucker übernehmen“ tippen. FarmManager liest nur den freigegebenen Sitzungstoken.");
+  android.widget.TextView msg=new android.widget.TextView(this);msg.setPadding(20,14,20,14);msg.setText("Offizielle Anycubic-Anmeldung. Nach dem Login auf „Drucker übernehmen“ tippen. Layer Mesh liest nur den freigegebenen Sitzungstoken.");
   root.addView(msg);
   android.widget.LinearLayout bar=new android.widget.LinearLayout(this);
   android.widget.Button cancel=new android.widget.Button(this);cancel.setText("Schließen");cancel.setOnClickListener(v->d.dismiss());bar.addView(cancel);
@@ -200,8 +200,8 @@ public class MainActivity extends Activity {
         if(version==null||link==null||!link.startsWith("https://github.com/Layerworkers/LayerMesh/releases/tag/")){
           new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Kein öffentlich abrufbares Release gefunden. Private Testversionen sind unter GitHub Actions verfügbar.").setNegativeButton("Schließen",null).setPositiveButton("Testversionen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/actions")).show();return;
         }
-        if(isNewer(version,"1.0.1"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
-        else notice("FarmManager ist auf dem aktuellen Release-Stand.");
+        if(isNewer(version,"1.0.2"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
+        else notice("Layer Mesh ist auf dem aktuellen Release-Stand.");
       });
     },"FarmUpdates").start();
  }
@@ -231,7 +231,7 @@ public class MainActivity extends Activity {
     if(cloud==null||!CloudPrint.id(printer)||!CloudPrint.id(file)||!verified||mapping==null||mapping.length()>1024){notice("Druckdaten und Bestätigung prüfen.");return;}
     if(printBusy||(lastPrintAttempt!=0&&android.os.SystemClock.elapsedRealtime()-lastPrintAttempt<30000)){notice("Ein Druckstart wird geprüft oder wurde gerade gesendet.");return;}
     final JSONArray slots;try{slots=new JSONArray(mapping);}catch(Exception e){notice("Ungültige ACE-Auswahl.");return;}
-    if(!PrintMonitor.selected(this).contains(printer)){notice("Drucker ist nicht in FarmManager ausgewählt.");return;}
+    if(!PrintMonitor.selected(this).contains(printer)){notice("Drucker ist nicht in Layer Mesh ausgewählt.");return;}
     printBusy=true;CloudReader c=cloud;int g=generation;
     new Thread(()->{try{
       JSONObject plan=c.preparePrint(printer,file,slots);
@@ -387,7 +387,7 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void writeNfc(String id){if(id==null||!id.matches("FM-[0-9]+"))return;runOnUiThread(()->new AlertDialog.Builder(MainActivity.this).setTitle("NFC beschreiben").setMessage("Nur eigenen Tag verwenden. Vorhandene Daten werden überschrieben. "+id).setNegativeButton("Abbrechen",null).setPositiveButton("Weiter",(d,w)->arm(id)).show());}
  @JavascriptInterface public void stopNfc(){runOnUiThread(()->{writeId=null;enableNfc(false);});}
  @JavascriptInterface public void scanQr(){runOnUiThread(()->{try{if(cameraViewer!=null)cameraViewer.dismiss();startActivityForResult(new Intent(MainActivity.this,ScannerActivity.class),SCAN);}catch(Exception e){notice("Kamera konnte nicht geöffnet werden.");}});}
- @JavascriptInterface public void printLabels(String h){if(h==null||h.length()>5000000)return;runOnUiThread(()->{try{printWeb=new WebView(MainActivity.this);printWeb.getSettings().setJavaScriptEnabled(false);printWeb.getSettings().setBlockNetworkLoads(true);printWeb.getSettings().setAllowFileAccess(false);printWeb.getSettings().setAllowContentAccess(false);printWeb.setWebViewClient(new WebViewClient(){boolean done;@Override public void onPageFinished(WebView v,String u){if(done)return;done=true;PrintManager p=(PrintManager)getSystemService(PRINT_SERVICE);p.print("FarmManager Etiketten",v.createPrintDocumentAdapter("FarmManager Etiketten"),null);}});printWeb.loadDataWithBaseURL(null,h,"text/html","UTF-8",null);}catch(Exception e){notice("Druckdienst nicht verfügbar.");}});}
+ @JavascriptInterface public void printLabels(String h){if(h==null||h.length()>5000000)return;runOnUiThread(()->{try{printWeb=new WebView(MainActivity.this);printWeb.getSettings().setJavaScriptEnabled(false);printWeb.getSettings().setBlockNetworkLoads(true);printWeb.getSettings().setAllowFileAccess(false);printWeb.getSettings().setAllowContentAccess(false);printWeb.setWebViewClient(new WebViewClient(){boolean done;@Override public void onPageFinished(WebView v,String u){if(done)return;done=true;PrintManager p=(PrintManager)getSystemService(PRINT_SERVICE);p.print("Layer Mesh Etiketten",v.createPrintDocumentAdapter("Layer Mesh Etiketten"),null);}});printWeb.loadDataWithBaseURL(null,h,"text/html","UTF-8",null);}catch(Exception e){notice("Druckdienst nicht verfügbar.");}});}
  @JavascriptInterface public void saveFile(String name,String value,String type){if(name==null||value==null||value.length()>5000000||!name.matches("[a-zA-Z0-9_.-]{1,100}"))return;runOnUiThread(()->{pendingExport=value.getBytes(StandardCharsets.UTF_8);try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("image/svg+xml".equals(type)?type:"application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,name),SAVE);}catch(Exception e){pendingExport=null;notice("Datei-Dialog nicht verfügbar.");}});}
  }
 }
