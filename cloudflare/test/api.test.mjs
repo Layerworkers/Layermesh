@@ -84,7 +84,7 @@ test('registration, password credentials and administrator preservation',async()
  assert.equal((await r('password-login','POST',{username:'NEW.USER',verifier:proof})).status,200);
  assert.equal((await r('password-login','POST',{username:'new.user',verifier:other})).status,401);
  assert.equal((await r('admin/dashboard','GET',undefined,b.session)).status,403);
- assert.equal((await r('link-credentials','POST',{username:'admin',verifier:other,loginKey:b.loginKey},a.session)).status,401);
+ assert.equal((await r('link-credentials','POST',{username:'admin',verifier:other,loginKey:'fmkey_'+'0'.repeat(64)},a.session)).status,401);
  const linked=await r('link-credentials','POST',{username:'admin',verifier:other,loginKey:a.loginKey},a.session);
  assert.equal(linked.status,200);assert.equal(linked.user.admin,true);
  assert.equal((await r('me','GET',undefined,a.session)).status,401);
@@ -94,4 +94,19 @@ test('registration, password credentials and administrator preservation',async()
  const c=await r('register','POST',{name:'Friend',username:'friend',verifier:other,invite:invite.invite});
  assert.equal(c.status,201);assert.equal((await r('farms','GET',undefined,c.session)).farms[0].id,a.farm.id);
  assert.equal((await r('register','POST',{name:'Again',username:'again',verifier:other,invite:invite.invite})).status,400);
+});
+
+test('Google disabled until configured and no registration recovery secret exposed',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ assert.equal((await r('auth-options')).google,false);
+ assert.equal((await r('google/start','POST',{})).status,503);
+ assert.equal((await r('google/poll','POST',{poll:'gp_'+'a'.repeat(64)})).status,503);
+ const b=await r('register','POST',{name:'User',username:'plain',verifier:'a'.repeat(64),admin:true});
+ assert.equal(b.status,201);assert.equal(b.loginKey,undefined);assert.equal(b.user.admin,false);
+ env.GOOGLE_CLIENT_ID='test.apps.googleusercontent.com';env.GOOGLE_CLIENT_SECRET='test-only';
+ const g=await r('google/start','POST',{});assert.equal(g.status,200);assert.equal(new URL(g.url).hostname,'accounts.google.com');
+ assert.equal(new URL(g.url).searchParams.get('code_challenge_method'),'S256');
+ assert.equal((await r('google/poll','POST',{poll:g.poll})).pending,true);
+ assert.equal((await r('google/poll','POST',{poll:'gp_'+'0'.repeat(64)})).status,400);
 });

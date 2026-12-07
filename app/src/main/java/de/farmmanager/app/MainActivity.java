@@ -188,19 +188,21 @@ public class MainActivity extends Activity {
  private void checkUpdates(){
     if(checkingUpdate)return;checkingUpdate=true;notice("Updates werden gesucht.");
     new Thread(()->{
-      String tag=null,url=null;
+      String tag=null,url=null,apk=null;
       try{
         java.net.URI root=new java.net.URI("https://api.github.com");
         JSONObject latest=PrinterAdapters.get(root,"/repos/Layerworkers/LayerMesh/releases/latest","");
         tag=latest.optString("tag_name","");url=latest.optString("html_url","");
+        JSONArray assets=latest.optJSONArray("assets");
+        if(assets!=null)for(int i=0;i<assets.length();i++){JSONObject a=assets.optJSONObject(i);if(a==null)continue;String n=a.optString("name"),u=a.optString("browser_download_url");if(n.matches("Layer-Mesh-v[0-9]+\\.[0-9]+\\.[0-9]+\\.apk")&&u.startsWith("https://github.com/Layerworkers/LayerMesh/releases/download/")&&u.endsWith("/"+n)){apk=u;break;}}
       }catch(Exception ignored){}
-      final String version=tag,link=url;
+      final String version=tag,link=url,download=apk;
       runOnUiThread(()->{
         checkingUpdate=false;
         if(version==null||link==null||!link.startsWith("https://github.com/Layerworkers/LayerMesh/releases/tag/")){
           new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Kein öffentlich abrufbares Release gefunden. Private Testversionen sind unter GitHub Actions verfügbar.").setNegativeButton("Schließen",null).setPositiveButton("Testversionen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/actions")).show();return;
         }
-        if(isNewer(version,"1.0.3"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Öffne das Release, um die APK herunterzuladen.").setNegativeButton("Später",null).setPositiveButton("Release öffnen",(d,w)->external(link)).show();
+        if(isNewer(version,"1.0.4"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton(download!=null?"APK herunterladen":"Release öffnen",(d,w)->external(download!=null?download:link)).show();
         else notice("Layer Mesh ist auf dem aktuellen Release-Stand.");
       });
     },"FarmUpdates").start();
@@ -297,6 +299,9 @@ public class MainActivity extends Activity {
     JSONObject input=new JSONObject(payload);String path="",method="GET";JSONObject data=null;
     String token=secrets.get("layermesh_session");
     switch(action){
+     case "authOptions":path="auth-options";token=null;break;
+     case "googleStart":path="google/start";method="POST";data=new JSONObject();token=null;break;
+     case "googlePoll":path="google/poll";method="POST";data=input;token=null;break;
      case "register":case "passwordLogin":case "linkCredentials":
        path=action.equals("register")?"register":action.equals("passwordLogin")?"password-login":"link-credentials";
        method="POST";data=new JSONObject();
@@ -335,10 +340,10 @@ public class MainActivity extends Activity {
      case "rotateKey":path="rotate-key";method="POST";data=new JSONObject().put("loginKey",input.getString("loginKey"));break;
      default:throw new IOException("Unbekannte Aktion.");
     }
-    if(!action.equals("login")&&!action.equals("join")&&!action.equals("register")&&!action.equals("passwordLogin")&&!action.equals("tutorials")&&token==null)throw new IOException("Bitte anmelden.");
+    if(!java.util.Arrays.asList("login","join","register","passwordLogin","tutorials","authOptions","googleStart","googlePoll").contains(action)&&token==null)throw new IOException("Bitte anmelden.");
     try{
      result=meshHttp(path,method,data,token);
-     if(action.equals("login")||action.equals("join")||action.equals("rotateKey")||action.equals("register")||action.equals("passwordLogin")||action.equals("linkCredentials")){
+     if(action.equals("login")||action.equals("join")||action.equals("rotateKey")||action.equals("register")||action.equals("passwordLogin")||action.equals("linkCredentials")||(action.equals("googlePoll")&&!result.optBoolean("pending"))){
       String session=result.getString("session");if(!session.matches("fms_[a-f0-9]{64}"))throw new IOException("Ungültige Sitzung.");
       secrets.put("layermesh_session",session);result.remove("session");
      }
@@ -369,6 +374,7 @@ public class MainActivity extends Activity {
 
  public class Bridge{
  @JavascriptInterface public void mesh(String id,String action,String payload){meshRequest(id,action,payload);}
+ @JavascriptInterface public void openGoogleLogin(String url){runOnUiThread(()->{try{Uri u=Uri.parse(url);if(!"https".equals(u.getScheme())||!"accounts.google.com".equals(u.getHost())||!"/o/oauth2/v2/auth".equals(u.getPath())||u.getUserInfo()!=null)throw new IllegalArgumentException();external(url);}catch(Exception e){notice("Google-Anmeldung konnte nicht geöffnet werden.");}});}
  @JavascriptInterface public void openMeshAdmin(){runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://layermesh-cloud.mio-raphael.workers.dev/admin")));}catch(Exception e){notice("Browser nicht verfügbar.");}});}
  @JavascriptInterface public void listCloudFiles(int page){runOnUiThread(()->fileList(page));}
  @JavascriptInterface public void cloudFileDetail(String id){runOnUiThread(()->fileDetail(id));}

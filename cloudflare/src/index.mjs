@@ -83,8 +83,69 @@ async function registerAccount(req,db){
    writes.push(stmt(db,'INSERT INTO farms(id,name,created_at) VALUES(?,?,?)',fid,'Meine Farm',t),stmt(db,"INSERT INTO members(farm_id,user_id,role) VALUES(?,?,'owner')",fid,uid));
  }
  try{await db.batch(writes);}catch(e){if(await one(db,'SELECT username FROM credentials WHERE username=?',login))fail(409,'Benutzername nicht verfügbar.');throw e;}
- return json({loginKey:recovery,...await issue(db,{id:uid,name,admin:0})},201);
+ return json({...await issue(db,{id:uid,name,admin:0})},201);
 }
+
+const googleRedirect='https://layermesh-cloud.mio-raphael.workers.dev/v1/google/callback';
+const googleEnabled=env=>!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET);
+async function googleTables(db){
+ await db.batch([
+ db.prepare("CREATE TABLE IF NOT EXISTS google_identity (subject TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE)"),
+ db.prepare("CREATE TABLE IF NOT EXISTS google_flow (state_hash TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE, verifier TEXT NOT NULL, expires_at INTEGER NOT NULL, user_id TEXT REFERENCES users(id), phase TEXT NOT NULL DEFAULT 'pending')")
+ ]);
+}
+function googlePage(message){return new Response('<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Layer Mesh</title><body><h1>Layer Mesh</h1><p>'+message+'</p></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'}})}
+function b64url(bytes){return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+async function googleStart(db,env){
+ if(!googleEnabled(env))fail(503,'Google-Anmeldung ist noch nicht eingerichtet.');
+ await googleTables(db);
+ await exec(db,'DELETE FROM google_flow WHERE expires_at<=?',now());
+ let state=random('gs_'),poll=random('gp_'),verifier=random('gv_');
+ let challenge=b64url(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(verifier))));
+ await exec(db,'INSERT INTO google_flow(state_hash,poll_hash,verifier,expires_at) VALUES(?,?,?,?)',await hash(state),await hash(poll),verifier,now()+600000);
+ const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+ url.search=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:googleRedirect,response_type:'code',scope:'openid profile',state,code_challenge:challenge,code_challenge_method:'S256',prompt:'select_account'}).toString();
+ return json({url:url.href,poll});
+}
+async function googleCallback(url,db,env){
+ if(!googleEnabled(env))return googlePage('Google-Anmeldung ist nicht eingerichtet.');
+ let state=url.searchParams.get('state')||'',code=url.searchParams.get('code')||'';
+ if(!/^gs_[a-f0-9]{64}$/.test(state)||!code||code.length>2048)return googlePage('Anmeldung abgebrochen oder ungültig. Kehre zur App zurück.');
+ let h=await hash(state),flow=await one(db,"SELECT verifier FROM google_flow WHERE state_hash=? AND expires_at>? AND phase='pending'",h,now());
+ if(!flow||!changed(await exec(db,"UPDATE google_flow SET phase='processing' WHERE state_hash=? AND phase='pending' AND expires_at>?",h,now())))return googlePage('Anmeldung abgelaufen. Kehre zur App zurück.');
+ try{
+ const res=await fetch('https://oauth2.googleapis.com/token',{method:'POST',redirect:'error',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,redirect_uri:googleRedirect,grant_type:'authorization_code',code_verifier:flow.verifier})});
+ if(!res.ok)throw Error('Google token exchange failed');
+ const tok=await res.json();if(typeof tok.access_token!=='string')throw Error('Missing token');
+ const infoRes=await fetch('https://openidconnect.googleapis.com/v1/userinfo',{redirect:'error',headers:{Authorization:'Bearer '+tok.access_token}});
+ if(!infoRes.ok)throw Error('Google userinfo failed');
+ const info=await infoRes.json();if(typeof info.sub!=='string'||!info.sub||info.sub.length>255)throw Error('Invalid subject');
+ let existing=await one(db,'SELECT user_id FROM google_identity WHERE subject=?',info.sub),uid=existing?.user_id;
+ if(!uid){
+  uid=crypto.randomUUID();let fid=crypto.randomUUID(),name=typeof info.name==='string'&&info.name.trim()?info.name.trim().slice(0,64):'Google-Nutzer';
+  try{await db.batch([
+    stmt(db,'INSERT INTO users(id,name,key_hash,admin,created_at) VALUES(?,?,?,0,?)',uid,name,await hash(random('fmkey_')),now()),
+    stmt(db,'INSERT INTO google_identity(subject,user_id) VALUES(?,?)',info.sub,uid),
+    stmt(db,'INSERT INTO farms(id,name,created_at) VALUES(?,?,?)',fid,'Meine Farm',now()),
+    stmt(db,"INSERT INTO members(farm_id,user_id,role) VALUES(?,?,'owner')",fid,uid)
+  ]);}catch(e){let again=await one(db,'SELECT user_id FROM google_identity WHERE subject=?',info.sub);if(!again)throw e;uid=again.user_id;}
+ }
+ await exec(db,"UPDATE google_flow SET user_id=?,phase='complete',verifier='' WHERE state_hash=? AND phase='processing'",uid,h);
+ return googlePage('Anmeldung abgeschlossen. Du kannst jetzt zur Layer Mesh App zurückkehren.');
+ }catch{await exec(db,"UPDATE google_flow SET phase='failed',verifier='' WHERE state_hash=?",h);return googlePage('Anmeldung fehlgeschlagen. Bitte erneut in der App versuchen.');}
+}
+async function googlePoll(req,db,env){
+ if(!googleEnabled(env))fail(503,'Google-Anmeldung ist nicht eingerichtet.');
+ const v=await body(req),poll=key(v.poll,'gp_'),h=await hash(poll);
+ let f=await one(db,'SELECT phase,user_id FROM google_flow WHERE poll_hash=? AND expires_at>?',h,now());
+ if(!f||f.phase==='failed')fail(400,'Google-Anmeldung abgelaufen oder fehlgeschlagen.');
+ if(f.phase!=='complete')return json({pending:true});
+ if(!changed(await exec(db,"DELETE FROM google_flow WHERE poll_hash=? AND phase='complete' AND expires_at>?",h,now())))fail(409,'Anmeldung bereits verwendet.');
+ // Google identities never obtain the original administrator identity by name or email.
+ const u=await one(db,'SELECT id,name,CASE WHEN id=(SELECT user_id FROM setup WHERE id=1) THEN 1 ELSE 0 END AS admin FROM users WHERE id=?',f.user_id);
+ if(!u)fail(401,'Konto nicht verfügbar.');return json(await issue(db,u));
+}
+
 async function passwordLogin(req,db){
  const v=await body(req),login=username(v.username),proof=verifier(v.verifier);
  const u=await one(db,'SELECT u.id,u.name,c.salt,c.verifier_hash,CASE WHEN u.id=(SELECT user_id FROM setup WHERE id=1) THEN 1 ELSE 0 END AS admin FROM credentials c JOIN users u ON u.id=c.user_id WHERE c.username=?',login).catch(()=>null);
@@ -258,7 +319,11 @@ async function handle(req,env){
  if(method==='POST'&&url.pathname==='/v1/setup')return setup(req,env);
  // Do not run costly DDL on normal public requests.
  if(!await one(db,'SELECT id FROM setup WHERE id=1').catch(()=>null))fail(503,'Dienst noch nicht eingerichtet.');
- if(method==='POST'&&['/v1/login','/v1/join','/v1/register','/v1/password-login','/v1/link-credentials'].includes(url.pathname)&&env.AUTH_LIMIT&&!(await env.AUTH_LIMIT.limit({key:req.headers.get('CF-Connecting-IP')||'unknown'})).success)fail(429,'Zu viele Anmeldeversuche. Bitte später erneut versuchen.');
+ if(method==='POST'&&['/v1/login','/v1/join','/v1/register','/v1/password-login','/v1/link-credentials','/v1/google/start','/v1/google/poll'].includes(url.pathname)&&env.AUTH_LIMIT&&!(await env.AUTH_LIMIT.limit({key:req.headers.get('CF-Connecting-IP')||'unknown'})).success)fail(429,'Zu viele Anmeldeversuche. Bitte später erneut versuchen.');
+ if(method==='GET'&&url.pathname==='/v1/auth-options')return json({google:googleEnabled(env)});
+ if(method==='POST'&&url.pathname==='/v1/google/start')return googleStart(db,env);
+ if(method==='GET'&&url.pathname==='/v1/google/callback')return googleCallback(url,db,env);
+ if(method==='POST'&&url.pathname==='/v1/google/poll')return googlePoll(req,db,env);
  if(method==='POST'&&url.pathname==='/v1/register')return registerAccount(req,db);
  if(method==='POST'&&url.pathname==='/v1/password-login')return passwordLogin(req,db);
  if(method==='POST'&&url.pathname==='/v1/login')return login(req,db);

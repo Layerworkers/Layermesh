@@ -40,8 +40,10 @@ Gemeinsame Farmen, Einladungen, Filament- und Druckerbestände, Projekte, Wartun
 
 ## Download und Entwicklungsstand
 
-Die Android-Testdatei `Layer-Mesh-v1.0.3.apk` steht nach erfolgreichem Build unter [Actions](https://github.com/Layerworkers/LayerMesh/actions) zur Verfügung. Vor öffentlicher Verteilung müssen die Release-Signatur, Live-Integrationstests, Datenschutz, Lizenz und Sicherheitsprüfung abgeschlossen werden. Noch keine iOS-Version, keine gemeinsame Herstellerkontensteuerung und kein automatisches APK-Update.
+Die Android-Testdatei `Layer-Mesh-v1.0.4.apk` steht nach erfolgreichem Build unter [Actions](https://github.com/Layerworkers/LayerMesh/actions) zur Verfügung. Vor öffentlicher Verteilung müssen die Release-Signatur, Live-Integrationstests, Datenschutz, Lizenz und Sicherheitsprüfung abgeschlossen werden. Noch keine iOS-Version, keine gemeinsame Herstellerkontensteuerung und kein automatisches APK-Update.
 
 Das Cloudflare-Backend befindet sich unter `cloudflare/`. Siehe [Einrichtung und API](cloudflare/README.md).
 
 Ab 1.0.3: Einstieg mit Anmeldung/Registrierung, optionalem lokalen Modus und geführter Einführung. Bestehende Zugangsschlüssel bleiben gültig.
+
+Ab 1.0.4 ist die Anmeldung verpflichtend. Google OAuth erfordert einmalige Anbieterkonfiguration (siehe Cloud-Dokumentation). Updates prüfen öffentliche GitHub-Releases und öffnen die passende APK zum Download; Installation erfolgt mit Android-Bestätigung. Vor öffentlicher Verteilung sind Release-Signatur und Live-Tests erforderlich.
