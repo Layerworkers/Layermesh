@@ -10,8 +10,8 @@ export function webIcon(){return response('<svg xmlns="http://www.w3.org/2000/sv
 const routes=[
  [/^me$/,'GET'],[/^farms$/,'GET POST'],[/^farms\/[A-Za-z0-9_-]{1,96}\/members$/,'GET'],[/^farms\/[A-Za-z0-9_-]{1,96}\/invites$/,'POST'],
  [/^farms\/[A-Za-z0-9_-]{1,96}\/records\/(?:spools|printers|jobs|projects|maintenance)$/,'GET'],
- [/^farms\/[A-Za-z0-9_-]{1,96}\/records\/spools\/[A-Za-z0-9_-]{1,96}$/,'PUT'],
- [/^my\/inventory$/,'GET'],[/^my\/live-scan$/,'GET POST'],[/^my\/print-relay$/,'GET POST'],[/^logout$/,'POST']
+ [/^farms\/[A-Za-z0-9_-]{1,96}\/records\/spools\/[A-Za-z0-9_-]{1,96}$/,'PUT DELETE'],
+ [/^farms\/[A-Za-z0-9_-]{1,96}\/import-inventory$/,'POST'],[/^my\/inventory$/,'GET'],[/^my\/live-scan$/,'GET POST'],[/^my\/print-relay$/,'GET POST'],[/^logout$/,'POST']
 ];
 export async function webApi(req,env,handle){
  const url=new URL(req.url),path=url.pathname.slice('/app/api/'.length),method=req.method;
@@ -82,7 +82,7 @@ function client(){
   const box=card(heading(register?'Konto erstellen':'Layer Mesh','Deine Druckfarm. Ein Netzwerk.'),form,btn(register?'Zur Anmeldung':'Neues Konto registrieren',()=>login(!register)));
   box.classList.add('login');$('content').replaceChildren(box);
  }
- const tabs=[['dashboard','Übersicht'],['printers','Drucker'],['spools','Filamentlager'],['scanner','Scanner'],['files','Druckdateien'],['account','Konto & Farm']];
+ const tabs=[['dashboard','Übersicht'],['printers','Drucker'],['spools','Filamentlager'],['scanner','Scanner'],['files','Modellbibliothek'],['account','Konto & Farm']];
  function nav(){let n=$('nav');n.hidden=false;n.replaceChildren(...tabs.map(([id,title])=>{let b=btn(title,()=>navigate(id));if(page===id)b.classList.add('active');return b}));$('crumb').textContent=tabs.find(x=>x[0]===page)?.[1]||'Übersicht'}
  async function loadFarms(){const j=await api('farms');farms=j.farms||[];if(!farms.some(x=>x.id===farm))farm=farms[0]?.id||''}
  async function list(kind,id){
@@ -103,13 +103,21 @@ function client(){
  function progress(n){let a=el('div',undefined,'progress'),b=el('span');b.style.width=Math.max(0,Math.min(100,n))+'%';return add(a,b)}
  function spoolCard(s){let sw=el('div',undefined,'swatch');if(/^#[a-f0-9]{6}$/i.test(s.color||''))sw.style.background=s.color;
   let c=card(row(sw,add(el('div',undefined,'grow'),el('h3',s.name||'Filament'),muted([s.brand,s.material].filter(Boolean).join(' · ')))),el('strong',fmt(s.remain)+' g'),progress(s.total>0?s.remain/s.total*100:0),muted(s.location||'Kein Lagerort'));
-  if(scope==='shared'&&['owner','member'].includes(role()))c.append(btn('Restgewicht bearbeiten',()=>editSpool(s)));return c;
+  if(scope==='shared'&&['owner','member'].includes(role()))c.append(row(btn('Bearbeiten',()=>editSpool(s)),btn('Entfernen',async()=>{if(!confirm('Diese Rolle aus der gemeinsamen Farm entfernen?'))return;await api('farms/'+farm+'/records/spools/'+encodeURIComponent(s.id),'DELETE',{revision:s.revision});await navigate('spools')})));return c;
  }
- async function editSpool(s){
-  const currentFarm=farm;const val=prompt('Restgewicht in Gramm',String(s.remain??''));if(val===null)return;
-  const n=Number(val.replace(',','.'));if(!val.trim()||!Number.isFinite(n)||n<0||n>Number(s.total))throw Error('Gewicht prüfen.');
-  const data={};for(const k of ['brand','name','material','color','total','price','location','tag','sku','localCode','tare','lastWeighed'])if(s[k]!==undefined)data[k]=s[k];data.remain=n;
-  await api('farms/'+currentFarm+'/records/spools/'+encodeURIComponent(s.id),'PUT',{revision:s.revision,data});note('Restgewicht gespeichert.');await navigate('spools');
+ async function editSpool(s=null){
+  const currentFarm=farm,owner=user.id,ticket=version;
+  const dialog=el('dialog'),form=el('form');dialog.style.cssText='max-width:min(460px,94vw);width:100%;border:1px solid var(--line);border-radius:14px;padding:20px;background:var(--card);color:inherit';
+  const fields={};for(const [key,title,type,fallback] of [['name','Name / Farbe','text',''],['brand','Hersteller','text',''],['material','Material','text','PLA'],['color','Farbe','color','#777777'],['total','Vollgewicht (g)','number',1000],['remain','Restgewicht (g)','number',1000],['location','Lagerort','text',''],['localCode','Rollen-ID / QR-Code','text','']]){
+   const f=field(title,type,s?.[key]??fallback);fields[key]=f.i;if(type==='number'){f.i.min='0';f.i.step='1';f.i.required=true}if(key==='name')f.i.required=true;form.append(f.label)
+  }
+  const save=el('button','Speichern','primary');save.type='submit';form.append(row(save,btn('Abbrechen',()=>dialog.close())));
+  dialog.append(el('h2',s?'Filament bearbeiten':'Filament hinzufügen'),form);document.body.append(dialog);dialog.onclose=()=>dialog.remove();
+  form.onsubmit=e=>{e.preventDefault();run(async()=>{if(user?.id!==owner||farm!==currentFarm||ticket!==version){dialog.close();throw Error('Farm gewechselt.')}
+   const data={};for(const k of ['price','tag','sku','tare','lastWeighed'])if(s?.[k]!==undefined)data[k]=s[k];for(const k of Object.keys(fields))data[k]=['total','remain'].includes(k)?Number(fields[k].value):fields[k].value.trim();
+   if(!data.name||!Number.isFinite(data.total)||!Number.isFinite(data.remain)||data.total<=0||data.remain<0||data.remain>data.total)throw Error('Name und Gewichte prüfen.');
+   save.disabled=true;try{await api('farms/'+currentFarm+'/records/spools/'+encodeURIComponent(s?.id||crypto.randomUUID()),'PUT',{revision:s?.revision||0,data});dialog.close();note('Filament gespeichert.');await navigate('spools')}finally{save.disabled=false}
+  })};dialog.showModal();
  }
  function printerCard(p){
   let c=card(row(el('span','▣','tag'),add(el('div'),el('h3',p.name||'Drucker'),muted([p.brand,p.type].filter(Boolean).join(' · ')))),muted('Gespeicherter Drucker · keine Live-Verbindung im Browser'));
@@ -126,10 +134,23 @@ function client(){
    let b;
    if(next==='dashboard'){const s=rows('spools'),p=rows('printers');b=base('Dashboard','Deine Druckfarm und dein Filamentbestand.');add(b,grid(metric('Drucker',p.length,'Gespeicherte Geräte'),metric('Filamentrollen',s.length,'Im ausgewählten Bestand'),metric('Material',fmt(s.reduce((a,x)=>a+(Number(x.remain)||0),0)/1000)+' kg','Verfügbar')),el('h2','Meine Drucker'),grid(...p.map(printerCard)));if(!p.length)b.append(muted('Noch keine Drucker in diesem Bestand.'))}
    if(next==='printers'){b=base('Drucker','Gespeicherte Drucker der ausgewählten Farm.');b.append(grid(...rows('printers').map(printerCard)));if(!rows('printers').length)b.append(card(muted('Keine Drucker vorhanden.')))}
-   if(next==='spools'){b=base('Filamentlager','Rollen, Material und Restgewicht.');const q=field('Filament suchen'),g=grid();let paint=()=>g.replaceChildren(...rows('spools').filter(x=>[x.name,x.brand,x.material,x.location].join(' ').toLowerCase().includes(q.i.value.toLowerCase())).map(spoolCard));q.i.oninput=paint;paint();add(b,q.label,g);if(!rows('spools').length)b.append(muted('Noch keine Rollen vorhanden.'))}
+   if(next==='spools'){b=base('Filamentlager','Rollen, Material und Restgewicht.');const q=field('Filament suchen'),g=grid();let paint=()=>g.replaceChildren(...rows('spools').filter(x=>[x.name,x.brand,x.material,x.location].join(' ').toLowerCase().includes(q.i.value.toLowerCase())).map(spoolCard));q.i.oninput=paint;paint();if(scope==='shared'&&['owner','member'].includes(role()))b.append(btn('Rolle hinzufügen',()=>editSpool(),true));add(b,q.label,g);if(!rows('spools').length)b.append(muted('Noch keine Rollen vorhanden.'))}
    if(next==='scanner'){b=base('Scanner','Rollen-ID oder QR-Text eingeben. Live-Scans desselben Kontos werden angezeigt.');let result=card(el('h2','Scan-Ergebnis'),muted('Noch kein Scan.'));result.id='scan-result';const f=field('Rollen-ID / QR-Code');const form=add(el('form'),f.label);const s=el('button','Scannen','primary');s.type='submit';form.append(s);form.onsubmit=e=>{e.preventDefault();run(async()=>{let code=f.i.value.trim();if(!code)return;let matches=rows('spools').filter(x=>[x.id,x.tag,x.localCode].some(v=>v&&String(v).toLowerCase()===code.toLowerCase()));const spool=matches.length===1?matches[0]:null;let j=await api('my/live-scan','POST',{code,device,spool});lastScan=j.scan;paintScan();f.i.value=''})};add(b,result,card(form,muted('NFC und Kamera-QR-Scan sind im ersten Web-Stand nicht integriert.')));scanTimer=setInterval(()=>{if(!document.hidden&&page==='scanner')run(pollScan)},8000)}
-   if(next==='files'){b=heading('Druckdateien','Cloud-Dateien desselben Kontos, die von der Android-App bereitgestellt wurden.');const j=await api('my/print-relay');if(ticket!==version)return;add(b,row(btn('Aktualisieren',()=>navigate('files')),btn('Dateiliste am Handy abrufen',async()=>{await api('my/print-relay','POST',{action:'request',kind:'refresh'});note('Anfrage gesendet. Android-App mit Anycubic-Verbindung öffnen.')})),grid(...(j.files||[]).map(f=>card(el('h3',f.name),muted('Geslicete Cloud-Datei')))),muted('Noch kein eigenständiger Druckstart oder Kamera im Browser.'))}
-   if(next==='account'){b=heading('Konto & Farm','Mit eigenen Konten zusammenarbeiten.');add(b,card(el('h2',user.name),btn('Abmelden',async()=>{await api('logout','POST');user=null;records={};personal=null;farms=[];farm='';lastScan=null;scanSeen='';version++;login()})),el('h2','Meine Farmen'));for(const f of farms){let c=card(el('h3',f.name),muted('Rolle: '+f.role));if(f.role==='owner')c.append(btn('Freund einladen',async()=>{const j=await api('farms/'+f.id+'/invites','POST',{role:'member'});const field=el('input');field.readOnly=true;field.value=j.invite;const area=card(el('h3','Einladung (7 Tage gültig)'),field,btn('Kopieren',async()=>{await navigator.clipboard.writeText(j.invite);note('Einladung kopiert.')}),muted('Dein Freund trägt den Code beim Registrieren ein.'));c.append(area)}));b.append(c)}add(b,card(el('h2','Auf dem iPhone installieren'),el('p','In Safari öffnen → Teilen → Zum Home-Bildschirm. Keine App-Store-Installation notwendig.'),muted('Persönliche Anycubic-Zugangsdaten werden nicht mit Farmmitgliedern geteilt.')))}
+   if(next==='files'){
+    b=heading('Modellbibliothek','Druckfertige Cloud-Dateien deines Kontos. Öffentliche Modelle müssen vorher passend geslicet werden.');
+    const [j,inv]=await Promise.all([api('my/print-relay'),api('my/inventory')]);if(ticket!==version)return;
+    const printers=(inv.inventory?.printers||[]).filter(p=>/^[1-9][0-9]{0,18}$/.test(String(p.cloudId||'')));
+    const select=el('select');select.append(el('option','Drucker auswählen'));select.firstChild.value='';for(const p of printers){const o=el('option',p.name);o.value=String(p.cloudId);select.append(o)}
+    const q=field('Modell suchen'),g=grid();let files=j.files||[];
+    const paint=()=>g.replaceChildren(...files.filter(f=>String(f.name).toLowerCase().includes(q.i.value.toLowerCase())).map(f=>card(el('div','▧','metric'),el('h3',f.name),muted('Geslicete Cloud-Datei'),btn('Druck vorbereiten',async()=>{
+      const printer=select.value;if(!printer)throw Error('Zuerst einen Drucker wählen.');
+      if(!confirm('Druckdatei an deine verbundene Android-App zur Prüfung senden?'))return;
+      await api('my/print-relay','POST',{action:'request',kind:'prepare',file:String(f.id),printer});note('Anfrage gesendet. Druckstart muss auf dem verbundenen Handy bestätigt werden.');
+    },true))));q.i.oninput=paint;paint();
+    add(b,card(row(btn('Aktualisieren',()=>navigate('files')),btn('Dateiliste am Handy abrufen',async()=>{await api('my/print-relay','POST',{action:'request',kind:'refresh'});note('Anfrage gesendet. Android-App mit Anycubic-Verbindung öffnen.')})),select,q.label),g,muted('Druckvorbereitung nur für das eigene Konto. Android muss verbunden und geöffnet sein. Keine direkte Browser-Druckersteuerung.'));
+    if(!files.length)b.append(card(muted('Noch keine Cloud-Dateien bereitgestellt.')));
+   }
+   if(next==='account'){b=heading('Konto & Farm','Mit eigenen Konten zusammenarbeiten.');add(b,card(el('h2',user.name),btn('Abmelden',async()=>{await api('logout','POST');user=null;records={};personal=null;farms=[];farm='';lastScan=null;scanSeen='';version++;login()})),el('h2','Meine Farmen'));for(const f of farms){let c=card(el('h3',f.name),muted('Rolle: '+f.role));if(f.role==='owner')c.append(btn('Freund einladen',async()=>{const j=await api('farms/'+f.id+'/invites','POST',{role:'member'});const field=el('input');field.readOnly=true;field.value=j.invite;const area=card(el('h3','Einladung (7 Tage gültig)'),field,btn('Kopieren',async()=>{await navigator.clipboard.writeText(j.invite);note('Einladung kopiert.')}),muted('Dein Freund trägt den Code beim Registrieren ein.'));c.append(area)}),btn('Handy-Bestand mit Farm teilen',async()=>{if(!confirm('Gesicherte Filamentrollen und Druckernamen in diese Farm kopieren? Mitglieder können die gemeinsamen Daten sehen und bearbeiten. Bestehende Einträge werden nicht überschrieben.'))return;const j=await api('farms/'+f.id+'/import-inventory','POST',{confirm:true,kinds:['spools','printers']});note(j.inserted+' Einträge übernommen, '+j.skipped+' bereits vorhanden.')}));b.append(c)}add(b,card(el('h2','Auf dem iPhone installieren'),el('p','In Safari öffnen → Teilen → Zum Home-Bildschirm. Keine App-Store-Installation notwendig.'),muted('Persönliche Anycubic-Zugangsdaten werden nicht mit Farmmitgliedern geteilt.')))}
    if(ticket!==version||!user)return;$('content').replaceChildren(b);if(next==='scanner'){paintScan();await pollScan()}
   }catch(e){if(ticket===version&&user)$('content').replaceChildren(card(el('h2','Daten konnten nicht geladen werden'),el('p',e.message),btn('Erneut versuchen',()=>navigate(next))))}
  }
