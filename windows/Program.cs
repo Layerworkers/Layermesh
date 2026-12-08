@@ -154,6 +154,8 @@ sealed class MeshWindow:Form {
     case "disconnectCloud":generation++;CloseCamera();vendor=null;store.Put(VendorKey,"");await Callback("cloudDisconnected");await SyncVault(revoke:true);break;
     case "listCloudFiles":await Callback("filesResult",int.Parse(Arg(0)),(await RequireVendor().Files(int.Parse(Arg(0)))).ToJsonString());break;
     case "cloudFileDetail":await Callback("fileDetailResult",(await RequireVendor().Details(Arg(0))).ToJsonString());break;
+    case "openModelCatalog":Open(Arg(0)=="makerworld"?"https://makerworld.com/de":"https://www.makeronline.com/en");break;
+    case "controlPrint":await ControlPrint(Arg(0),Arg(1),Arg(2));break;
     case "prepareCloudPrint":await Print(Arg(0),Arg(1),J.A(JsonNode.Parse(Arg(2))),Arg(3)=="true");break;
     case "refreshPrintJobs":await Callback("printJobsResult",(await RequireVendor().Jobs()).ToJsonString());break;
     case "cloudCamera":await Camera(Arg(0));break;
@@ -205,6 +207,13 @@ sealed class MeshWindow:Form {
   b.Click+=async(_,_)=>{try{if(v.Source?.Host!="cloud-universe.anycubic.com")throw new Exception();var t=await v.CoreWebView2.ExecuteScriptAsync("localStorage.getItem('XX-Token')||''");token=JsonSerializer.Deserialize<string>(t)??"";if(token.Length<20||token.Length>10000||token.Any(char.IsWhiteSpace))throw new Exception();form.DialogResult=DialogResult.OK;form.Close();}catch{status.Text="Anmeldung vollständig abschließen, dann erneut übernehmen.";}};if(form.ShowDialog(this)==DialogResult.OK&&account==owner)await ConnectVendor(token);
  }
  async Task ConfigureVendor(){using var f=new Form{Text="Anycubic API-Verbindung",Width=500,Height=300,StartPosition=FormStartPosition.CenterParent};var l=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(16)};f.Controls.Add(l);TextBox Field(string text,bool password=false){l.Controls.Add(new Label{Text=text,AutoSize=true});var t=new TextBox{Width=420,UseSystemPasswordChar=password};l.Controls.Add(t);return t;}var a=Field("App-ID");var s=Field("App-Schlüssel",true);var t=Field("Web-Token",true);var b=new Button{Text="Verbinden",DialogResult=DialogResult.OK};l.Controls.Add(b);f.AcceptButton=b;if(f.ShowDialog(this)==DialogResult.OK){if(!Regex.IsMatch(a.Text,@"^[A-Za-z0-9]{32}$")||!Regex.IsMatch(s.Text,@"^[A-Za-z0-9]{32}$")||t.Text.Length<20||t.Text.Any(char.IsWhiteSpace))throw new Exception("API-Daten prüfen.");await ConnectVendor(t.Text,a.Text,s.Text);}}
+ async Task ControlPrint(string printer,string project,string action){
+  if(printing||!new[]{"pause","resume","stop"}.Contains(action))throw new Exception("Druckersteuerung gerade nicht verfügbar.");
+  var c=RequireVendor();int g=generation;
+  var label=action=="pause"?"Pausieren":action=="resume"?"Fortsetzen":"Abbrechen";
+  if(MessageBox.Show(this,label+"? "+(action=="stop"?"Der laufende Druck wird endgültig abgebrochen.":"Situation am Drucker prüfen."),"Drucksteuerung",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes||g!=generation||printing)return;
+  printing=true;try{await c.ControlPrint(printer,project,action);if(g==generation){await Notice("Befehl gesendet. Druckerstatus prüfen.");await RefreshVendor();}}finally{printing=false;}
+ }
  async Task Print(string printer,string file,JsonArray mapping,bool verified){
   if(!verified||printing||DateTime.UtcNow-lastPrint<TimeSpan.FromSeconds(30))throw new Exception("Druckdaten prüfen oder laufende Anfrage abwarten.");
   var c=RequireVendor();printing=true;int g=generation;try{
