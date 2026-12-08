@@ -168,3 +168,21 @@ test('account recovery page and current auth capability',async()=>{
  assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.id},a.session)).claimed,false);
  assert.equal((await r('my/print-relay','GET',undefined,a.session)).request,null);
  });
+
+ test('encrypted vendor vault is account-private and rejects stale writes and plaintext',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const b=await r('login','POST',{loginKey:a.loginKey});
+ const invite=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const other=await r('join','POST',{invite:invite.invite,name:'Other'});
+ const envelope='v1.AAAAAAAAAAAAAAAA.YWJjZGVmZ2hpamtsbW5vcA==';
+ assert.equal((await r('my/vendor-vault','GET',undefined,a.session)).revision,0);
+ assert.equal((await r('my/vendor-vault','PUT',{revision:0,envelope:'plaintext'},a.session)).status,400);
+ assert.equal((await r('my/vendor-vault','PUT',{revision:0,envelope},a.session)).status,200);
+ assert.equal((await r('my/vendor-vault','GET',undefined,b.session)).envelope,envelope);
+ assert.equal((await r('my/vendor-vault','GET',undefined,other.session)).envelope,null);
+ assert.equal((await r('my/vendor-vault','PUT',{revision:0,envelope},b.session)).status,409);
+ assert.equal((await r('my/vendor-vault','PUT',{revision:1,envelope:null},b.session)).revision,2);
+ assert.equal((await r('my/vendor-vault','GET',undefined,a.session)).envelope,null);
+ assert.equal((await r('my/vendor-vault','PUT',{revision:1,envelope},a.session)).status,409);
+ });
