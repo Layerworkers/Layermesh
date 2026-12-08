@@ -23,12 +23,22 @@ public class MainActivity extends Activity {
   WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   web.setWebViewClient(new WebViewClient(){
    @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return !HOME.equals(r.getUrl().toString());}
-   @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){String a=r.getUrl().getScheme();if("http".equalsIgnoreCase(a)||"https".equalsIgnoreCase(a))return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));return null;}
+   @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){String a=r.getUrl().getScheme();if("GET".equals(r.getMethod())&&!CloudPrint.thumbnailUrl(r.getUrl().toString()).isEmpty())return modelThumbnail(r.getUrl().toString());if("http".equalsIgnoreCase(a)||"https".equalsIgnoreCase(a))return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));return null;}
   });
   web.setWebChromeClient(new WebChromeClient(){@Override public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> cb,FileChooserParams p){if(chooser!=null)chooser.onReceiveValue(null);chooser=cb;try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),PICK);}catch(Exception e){chooser.onReceiveValue(null);chooser=null;}return true;}});
   web.addJavascriptInterface(new Bridge(),"FarmAndroid");nfc=NfcAdapter.getDefaultAdapter(this);web.loadUrl(HOME);
   nfcReceiver=new android.content.BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(foreground&&loginDialog==null)enableNfc(false);}};
   android.content.IntentFilter filter=new android.content.IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED);if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(nfcReceiver,filter,Context.RECEIVER_EXPORTED);else registerReceiver(nfcReceiver,filter);
+ }
+ private WebResourceResponse modelThumbnail(String url){
+  java.net.HttpURLConnection c=null;
+  try{
+   c=(java.net.HttpURLConnection)new java.net.URL(url).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(5000);
+   c.setRequestProperty("Accept","image/png,image/jpeg,image/webp");String type=c.getContentType();
+   if(c.getResponseCode()!=200||type==null||!Arrays.asList("image/png","image/jpeg","image/webp").contains(type.toLowerCase(java.util.Locale.ROOT))||c.getContentLength()>1500000)throw new IOException();
+   ByteArrayOutputStream data=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(data.size()+n>1500000)throw new IOException();data.write(b,0,n);}}
+   return new WebResourceResponse(type,null,new ByteArrayInputStream(data.toByteArray()));
+  }catch(Exception e){return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));}finally{if(c!=null)c.disconnect();}
  }
  void js(String s){runOnUiThread(()->web.evaluateJavascript(s,null));}
  void notice(String s){js("notify("+JSONObject.quote(s)+")");}
