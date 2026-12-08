@@ -97,7 +97,7 @@ sealed class MeshWindow:Form {
  public MeshWindow(){Text="Layer Mesh";Width=1440;Height=900;MinimumSize=new Size(850,600);BackColor=Color.FromArgb(23,37,45);Controls.Add(web);api=new(store);Shown+=async(_,_)=>await Init();timer.Tick+=async(_,_)=>await RefreshVendor();FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();api.Dispose();vendor?.Dispose();};}
  static string Resource(string name){using var s=typeof(MeshWindow).Assembly.GetManifestResourceStream(name)??throw new Exception("Ressource fehlt.");using var r=new StreamReader(s);return r.ReadToEnd();}
  async Task Init(){try{
-  string folder=Path.Combine(store.Root,"ui");Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"index.html"),Resource("LayerMesh.index.html").Replace("Version 1.0.12","Version 1.0.13").Replace("1.0.12</span>","1.0.13</span>").Replace("const liveScanDevice='android_'","const liveScanDevice='windows_'").Replace("if(printRelayBusy||","if(window.FarmAndroid?.desktop||printRelayBusy||").Replace("Live-Scan vom PC","Live-Scan vom anderen Gerät"),Encoding.UTF8);
+  string folder=Path.Combine(store.Root,"ui");Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"index.html"),Resource("LayerMesh.index.html").Replace("const liveScanDevice='android_'","const liveScanDevice='windows_'").Replace("if(printRelayBusy||","if(window.FarmAndroid?.desktop||printRelayBusy||").Replace("Live-Scan vom PC","Live-Scan vom anderen Gerät"),Encoding.UTF8);
   environment=await CoreWebView2Environment.CreateAsync(userDataFolder:Path.Combine(store.Root,"WebView"));
   await web.EnsureCoreWebView2Async(environment);var core=web.CoreWebView2;
   core.SetVirtualHostNameToFolderMapping("layermesh.local",folder,CoreWebView2HostResourceAccessKind.DenyCors);
@@ -154,11 +154,12 @@ sealed class MeshWindow:Form {
  async Task ConnectVendor(string token,string app="",string secret=""){
   var owner=account;int g=++generation;await Callback("cloudLoading");
   try{if(app==""){(app,secret)=await Vendor.Discover();}var c=new Vendor(app,secret,token);var rows=await c.Read(true);if(g!=generation||owner!=account){c.Dispose();return;}
-   vendor?.Dispose();vendor=c;store.Put(VendorKey,new JsonObject{["app"]=app,["secret"]=secret,["token"]=token}.ToJsonString());await Callback("cloudResult",rows.ToJsonString());timer.Start();
+   vendor?.Dispose();vendor=c;store.Put(VendorKey,new JsonObject{["app"]=app,["secret"]=secret,["token"]=token}.ToJsonString());await Callback("cloudResult",rows.ToJsonString());timer.Start();await RefreshJobs(c,g);
   }catch(Exception e){if(g==generation)await Callback("cloudFailure",e.Message);}
  }
+ async Task RefreshJobs(Vendor c,int g){try{var jobs=await c.Jobs();if(g==generation)await Callback("printJobsResult",jobs.ToJsonString());}catch{if(g==generation)await Callback("printJobsError");}}
  async Task RefreshVendor(){if(vendor==null||refreshing)return;refreshing=true;var c=vendor;int g=generation;
-  try{var rows=await c.Read(false);if(g==generation){await Callback("cloudResult",rows.ToJsonString());timer.Start();}}
+  try{var rows=await c.Read(false);if(g==generation){await Callback("cloudResult",rows.ToJsonString());timer.Start();await RefreshJobs(c,g);}}
   catch{if(g==generation)await Callback("cloudFailure","Anycubic nicht erreichbar oder Sitzung abgelaufen. Gespeicherte Daten bleiben erhalten.");}finally{refreshing=false;}
  }
  async Task LoginVendor(){
