@@ -26,7 +26,7 @@
  },
  readNfc:()=>notify('NFC am Handy scannen oder USB-Scanner im Eingabefeld verwenden.'),
  writeNfc:()=>notify('NFC-Tags bitte mit dem Handy beschreiben.'),
- positionCamera:()=>{},
+ positionCamera:(...args)=>send('positionCamera',...args),
  };
  for(const name of ['loginCloud','configureCloud','refreshCloud','disconnectCloud','openCloud','openOfficialApp','openCamera','cloudCamera','closeCloudCamera','listCloudFiles','cloudFileDetail','prepareCloudPrint','refreshPrintJobs','openUpdates','openBuilds','checkUpdates','openMeshAdmin','saveFile','savePng','configureLocal','pollLocal','removeLocal','chooseBackup'])bridge[name]=(...args)=>send(name,...args);
  window.FarmAndroid=bridge;
