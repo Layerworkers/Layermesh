@@ -117,6 +117,35 @@ sealed class Vendor:IDisposable {
   var response=await Request("/work/operation/sendOrder",new(){["order_id"]=order,["printer_id"]=long.Parse(printer),["project_id"]=long.Parse(project),["data"]=null,["ams_info"]=null,["settings"]=null});
   if(J.G(response,"msgid")=="")throw new Exception("Keine Auftragsquittung. Status am Drucker prüfen, nicht erneut senden.");
  }
+ public async Task<JsonArray> SettingChoices(string printer,string project,string kind){
+  if(!Id(printer)||!owned.Contains(printer))throw new Exception("Drucker nicht im Konto.");
+  var info=J.O(await Request("/v2/printer/info?id="+printer));if(J.G(info,"id")!=printer||J.N(info,"device_status")!=1)throw new Exception("Drucker nicht online.");
+  int busy=J.N(info,"is_printing");var result=new JsonArray();
+  if(kind=="light"){
+   if(!Regex.IsMatch(J.G(info,"model"),@"\bkobra\s+s1(?:\s+combo)?\s*$",RegexOptions.IgnoreCase)||busy<1||busy>3)throw new Exception("Lichttyp dieses Modells noch nicht bestätigt.");
+   result.Add(new JsonObject{["value"]=1,["label"]="Licht einschalten"});result.Add(new JsonObject{["value"]=0,["label"]="Licht ausschalten"});return result;
+  }
+  if(!Id(project)||busy!=2)throw new Exception("Ein laufender Druck ist erforderlich.");
+  var jobs=(await Jobs()).OfType<JsonObject>().Where(j=>J.G(j,"printer_id")==printer&&J.N(j,"print_status")==1).ToList();
+  if(jobs.Count!=1||J.G(jobs[0],"id")!=project)throw new Exception("Druckauftrag hat sich geändert.");
+  var detail=J.O(await Request("/v2/project/info?id="+project));if(detail.ContainsKey("id")&&J.G(detail,"id")!=project)throw new Exception("Druckauftrag hat sich geändert.");
+  if(kind=="fan"){
+   int current=J.N(detail,"fan_speed_pct");if(current<0||current>100)throw new Exception("Bauteillüfter wird von diesem Drucker nicht gemeldet.");
+   for(int i=0;i<=100;i+=10)result.Add(new JsonObject{["value"]=i,["label"]=i+" %"+(i==current?" (aktuell)":"")});
+  }else if(kind=="speed"){
+   foreach(var m in J.A(detail["print_speed_model_des"]).OfType<JsonObject>().Take(12)){int mode=J.N(m,"print_speed_mode");var name=Txt(m,"title");if(mode>=0&&mode<=100&&name!="")result.Add(new JsonObject{["value"]=mode,["label"]=name});}
+  }
+  if(result.Count==0)throw new Exception("Diese Einstellung wird vom Drucker nicht gemeldet.");return result;
+ }
+ public async Task ApplySetting(string printer,string project,string kind,int value){
+  var options=await SettingChoices(printer,project,kind);if(!options.Any(x=>J.N(x,"value")==value))throw new Exception("Einstellung nicht unterstützt.");
+  var order=new JsonObject{["printer_id"]=long.Parse(printer)};
+  if(kind=="fan"){order["order_id"]="1221";order["data"]=new JsonObject{["fan_speed_pct"]=value};}
+  else if(kind=="speed"){order["order_id"]=6;order["project_id"]=long.Parse(project);order["data"]=new JsonObject{["settings"]=new JsonObject{["print_speed_mode"]=value}};}
+  else if(kind=="light"){order["order_id"]="1233";order["data"]=new JsonObject{["type"]=2,["status"]=value,["brightness"]=value==1?100:0};}
+  else throw new Exception("Unbekannte Einstellung.");
+  var response=await Request("/work/operation/sendOrder",order);if(J.G(response,"msgid")=="")throw new Exception("Keine Auftragsquittung. Status am Drucker prüfen.");
+ }
  public async Task<JsonArray> Jobs()=>J.A(await Request("/work/project/getProjects?page=1&limit=100"));
  public void Dispose()=>http.Dispose();
 }
