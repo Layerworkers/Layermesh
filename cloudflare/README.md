@@ -56,3 +56,11 @@ Google OAuth entfernt; Kontoanmeldung verpflichtend. Registrierung per Benutzern
 ## Konto wiederherstellen
 
 `/recover` ermöglicht Benutzern mit bereits vorhandenen Zugangsschlüsseln die Passwort-Neuvergabe über die bestehende Authentifizierung. Der Schlüssel wird nicht neu erzeugt; Administratoridentität und Farmen bleiben erhalten. `/v1/health` meldet `api:2` und `passwordLogin:true`, um alte Deployments zu erkennen. Aktualisierte Worker müssen tatsächlich bereitgestellt werden. Windows verwendet denselben PBKDF2-Verifier und dieselben Farm-APIs; die Sitzung ist nur im Arbeitsspeicher. Keine Windows-Hardwareadapter in dieser Version.
+
+## Web-App für iPhone, iPad und Browser
+
+Nach Deployment des bestehenden Workers ist die Web-App unter `/app` erreichbar. Der bestehende Worker und seine D1-Bindung bleiben erhalten. In Safari: Teilen → Zum Home-Bildschirm. Web-Login verwendet dieselben Layer-Mesh-Benutzernamen und Passwörter (PBKDF2-Verifier); das Session-Token wird ausschließlich in einem Secure/HttpOnly/SameSite-Cookie gespeichert. Kein Hersteller-Token wird an den Browser übertragen. Web-API ist same-origin und auf eine explizite Routenliste beschränkt.
+
+Für Zusammenarbeit: Farm-Eigentümer lädt ein, Freund registriert sich mit eigenem Konto und Einladungscode. Gemeinsame Datensätze erscheinen in der Farm; private Handy-Sicherungen sind nur unter „Mein persönlicher Handy-Bestand“ des jeweiligen Kontos lesbar. Keine automatische Übertragung privater Daten in eine Farm. Web unterstützt Anzeige von Druckern/Filamenten, Restgewicht-Änderungen an gemeinsamen Rollen, Einladungen, manuelle Scans und kontoeigene übermittelte Cloud-Dateilisten. Direkte Anycubic-Live-Daten, Drucksteuerung, Kamera, NFC und Kamera-QR-Scan sind nicht Bestandteil dieses ersten Web-Stands. Keine Offline-Datenhaltung.
+
+Bereitstellung: bestehendes Cloudflare-Projekt mit GitHub main synchronisieren (Root `cloudflare`, Deploy `npx wrangler deploy`). Nicht die D1-Datenbank neu anlegen oder Setup erneut ausführen. Nach Deployment `/v1/health` (webApp:true) und `/app` prüfen. Browser-/iOS-Gerätetest erforderlich.

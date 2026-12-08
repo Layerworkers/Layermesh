@@ -2,6 +2,7 @@ import {schema,seedTutorials} from './schema.mjs';
 import {setupPage,setupScript} from './setup.mjs';
 import {adminPage,adminScript} from './admin.mjs';
 import {recoverPage,recoverScript} from './recover.mjs';
+import {webPage,webScript,webManifest,webIcon,webApi} from './web.mjs';
 
 const MAX_BODY=32768, SESSION_MS=30*86400000, INVITE_MS=7*86400000;
 const encoder=new TextEncoder();
@@ -353,6 +354,11 @@ async function liveScan(req,db,user){
 
 async function handle(req,env){
  const url=new URL(req.url),p=url.pathname.split('/').filter(Boolean),method=req.method,db=env.DB;
+ if(method==='GET'&&(url.pathname==='/app'||url.pathname==='/app/'))return webPage();
+ if(method==='GET'&&url.pathname==='/app/client.js')return webScript();
+ if(method==='GET'&&url.pathname==='/app/manifest.webmanifest')return webManifest();
+ if(method==='GET'&&url.pathname==='/app/icon.svg')return webIcon();
+ if(url.pathname.startsWith('/app/api/'))return webApi(req,env,handle);
  if(method==='GET'&&url.pathname==='/')return setupPage();
  if(method==='GET'&&url.pathname==='/setup.js')return setupScript();
  if(method==='GET'&&url.pathname==='/admin')return adminPage();
@@ -362,7 +368,7 @@ async function handle(req,env){
  if(!db)fail(503,'D1-Datenbank nicht verbunden.');
  if(method==='GET'&&url.pathname==='/v1/health'){
    let initialized=false;try{initialized=!!await one(db,'SELECT id FROM setup WHERE id=1');}catch{}
-   return json({service:'layermesh-cloud',api:2,initialized,passwordLogin:true,accountInventory:true,liveScan:true,printRelay:true,vendorVault:true});
+   return json({service:'layermesh-cloud',api:2,initialized,passwordLogin:true,accountInventory:true,liveScan:true,printRelay:true,vendorVault:true,webApp:true});
  }
  if(method==='POST'&&url.pathname==='/v1/setup')return setup(req,env);
  // Do not run costly DDL on normal public requests.
