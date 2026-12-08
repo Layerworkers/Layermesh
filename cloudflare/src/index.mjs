@@ -2,7 +2,7 @@ import {schema,seedTutorials} from './schema.mjs';
 import {setupPage,setupScript} from './setup.mjs';
 import {adminPage,adminScript} from './admin.mjs';
 import {recoverPage,recoverScript} from './recover.mjs';
-import {webPage,webScript,webManifest,webIcon,webApi} from './web.mjs';
+import {webPage,webScript,webQrScript,webManifest,webIcon,webApi} from './web.mjs';
 
 const MAX_BODY=32768, SESSION_MS=30*86400000, INVITE_MS=7*86400000;
 const encoder=new TextEncoder();
@@ -383,6 +383,7 @@ async function handle(req,env){
  const url=new URL(req.url),p=url.pathname.split('/').filter(Boolean),method=req.method,db=env.DB;
  if(method==='GET'&&(url.pathname==='/app'||url.pathname==='/app/'))return webPage();
  if(method==='GET'&&url.pathname==='/app/client.js')return webScript();
+ if(method==='GET'&&url.pathname==='/app/qr.js')return webQrScript();
  if(method==='GET'&&url.pathname==='/app/manifest.webmanifest')return webManifest();
  if(method==='GET'&&url.pathname==='/app/icon.svg')return webIcon();
  if(url.pathname.startsWith('/app/api/'))return webApi(req,env,handle);
