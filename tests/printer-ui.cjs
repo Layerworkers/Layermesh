@@ -3,13 +3,13 @@ const h=fs.readFileSync('app/src/main/assets/index.html','utf8');
 function section(a,b){const i=h.indexOf(a),j=h.indexOf(b,i+a.length);assert(i>=0&&j>i);return h.slice(i,j)}
 const context=vm.createContext({console,state:{printers:[{name:'Kobra 4',type:'Offener Drucker',slots:['']},{name:'Kobra S1',type:'Combo · ACE Pro',slots:['','','','']},{name:'Local',type:'Kobra 4',slots:['FM-1']}],spools:[],hiddenCloudPrinters:[]},save(){},render(){},notify(){},activeCamera:'',modal(t,b,cb){cb()},E(v){return String(v)},cloudState:{connected:true,error:'',rows:[]}});
 vm.runInContext(section('function normalizePrinterState(){','normalizePrinterState();\n// Do not write')+section('function importCloudPrinters(rows){','function launchCloudCamera(')+section('function removePrinter(i){','function updateCameraPlacement()'),context);
-vm.runInContext("normalizePrinterState();",context);assert.equal(context.state.printers.length,1);
+vm.runInContext("normalizePrinterState();",context);assert.equal(context.state.printers.length,3);
 context.cloudState.rows=[{id:'123',name:'My Kobra',model:'Anycubic Kobra 4',ace:true,aceSlots:[{index:7}]}];
-vm.runInContext('importCloudPrinters(cloudState.rows)',context);assert.equal(context.state.printers.length,2);assert.equal(context.state.printers[1].slots.length,8);
-vm.runInContext('removePrinter(1); importCloudPrinters(cloudState.rows)',context);assert.equal(context.state.printers.length,1);assert.equal(context.state.hiddenCloudPrinters[0],'123');
-vm.runInContext("restorePrinter('123')",context);assert.equal(context.state.printers.length,2);
+vm.runInContext('importCloudPrinters(cloudState.rows)',context);assert.equal(context.state.printers.length,4);assert.equal(context.state.printers[3].slots.length,8);
+vm.runInContext('removePrinter(3); importCloudPrinters(cloudState.rows)',context);assert.equal(context.state.printers.length,1);assert.equal(context.state.hiddenCloudPrinters[0],'123');
+vm.runInContext("restorePrinter('123')",context);assert.equal(context.state.printers.length,4);
 assert(h.includes('inlineCameraHost'));assert(h.includes('positionCamera(activeCamera'));assert(h.includes('createFromAce(i,k)'));
-console.log('Printer removal, default migration, hide/restore, ACE capacity passed');
+console.log('Printer removal, preserve existing printers, hide/restore, ACE capacity passed');
 
 assert(!h.includes('function printerLight('));
 assert(h.includes('FarmAndroid.getLocalData()'));
