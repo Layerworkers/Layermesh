@@ -1432,9 +1432,20 @@ function currentControlJob(p,live){
 function printerControls(p,live,i){
  if(!p.cloudId||!live||live.online!==1)return '';
  const job=currentControlJob(p,live);
- if(![2,3].includes(live.busy))return '';
- if(!job)return '<div class="sub">Drucksteuerung wartet auf aktuelle Auftragsdaten.</div>';
- return '<div class="stack" style="margin:0 0 12px"><div class="flex" style="flex-wrap:wrap">'+button(live.busy===3?'Fortsetzen':'Pause','sendPrinterControl('+i+',\''+(live.busy===3?'resume':'pause')+'\')','',true)+button('Druck abbrechen','sendPrinterControl('+i+',\'stop\')')+'</div><div class="sub">Befehle werden vor dem Senden erneut am Druckerstatus geprüft.</div></div>';
+ let controls='';
+ if([2,3].includes(live.busy)){
+  if(job)controls+=button(live.busy===3?'Fortsetzen':'Pause','sendPrinterControl('+i+',\''+(live.busy===3?'resume':'pause')+'\')','',true)+button('Druck abbrechen','sendPrinterControl('+i+',\'stop\')');
+  else controls+='<span class="sub">Warte auf aktuelle Auftragsdaten …</span>';
+ }
+ if(job&&live.busy===2)controls+=button('Bauteillüfter','openPrinterSetting('+i+',\'fan\')')+button('Geschwindigkeit','openPrinterSetting('+i+',\'speed\')');
+ if(/\bkobra\s+s1(?:\s+combo)?\s*$/i.test(String(live.model||p.type||'')))controls+=button('Licht','openPrinterSetting('+i+',\'light\')');
+ if(!controls)return '';
+ return '<div class="stack" style="margin:0 0 12px"><div class="flex" style="flex-wrap:wrap">'+controls+'</div><div class="sub">Lüfter, Tempo und Licht: Beta · je nach Modell verfügbar</div></div>';
+}
+function openPrinterSetting(i,kind){
+ const p=state.printers[i],live=p&&connectedRow(p),j=p&&currentControlJob(p,live);
+ if(!p?.cloudId||live?.online!==1||!['fan','speed','light'].includes(kind)||(kind!=='light'&&(!j||live.busy!==2))||!window.FarmAndroid?.printerSetting){notify('Einstellung derzeit nicht verfügbar.');return}
+ FarmAndroid.printerSetting(String(p.cloudId),String(j?.id||''),kind);
 }
 function sendPrinterControl(i,action){
  const p=state.printers[i],live=p&&connectedRow(p),j=p&&currentControlJob(p,live);
