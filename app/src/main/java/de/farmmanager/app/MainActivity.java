@@ -496,6 +496,25 @@ public class MainActivity extends Activity {
    new Thread(()->{try{c.controlPrint(printer,project,action);runOnUiThread(()->{printBusy=false;if(g==generation){notice("Befehl gesendet. Druckerstatus prüfen.");refresh(false);pollJobs();}});}catch(Exception e){runOnUiThread(()->{printBusy=false;if(g==generation)notice(e instanceof IOException?e.getMessage():"Druckerbefehl nicht bestätigt.");});}},"FarmControl").start();
   }).show();
  });}
+ @JavascriptInterface public void printerSetting(String printer,String project,String kind){runOnUiThread(()->{
+  if(cloud==null||printBusy||!foreground||vendorAccount.isEmpty()||!Arrays.asList("fan","speed","light").contains(kind)){notice("Einstellung gerade nicht verfügbar.");return;}
+  CloudReader c=cloud;int g=generation;printBusy=true;
+  new Thread(()->{try{
+   JSONArray options=c.settingChoices(printer,project,kind);
+   String[] names=new String[options.length()];int[] values=new int[options.length()];
+   for(int i=0;i<options.length();i++){names[i]=options.getJSONObject(i).getString("label");values[i]=options.getJSONObject(i).getInt("value");}
+   runOnUiThread(()->{printBusy=false;if(g!=generation||!foreground)return;
+    String title=kind.equals("fan")?"Bauteillüfter":kind.equals("speed")?"Druckgeschwindigkeit":"Beleuchtung";
+    new AlertDialog.Builder(MainActivity.this).setTitle(title+" (Beta)").setItems(names,(d,i)->{
+     if(g!=generation||printBusy||!foreground)return;
+     new AlertDialog.Builder(MainActivity.this).setTitle(names[i]+" anwenden?").setMessage("Der Befehl wird an den ausgewählten Drucker gesendet. Drucker und Material vor der Änderung prüfen.").setNegativeButton("Zurück",null).setPositiveButton("Anwenden",(dd,w)->{
+      if(g!=generation||printBusy||!foreground)return;printBusy=true;
+      new Thread(()->{try{c.applySetting(printer,project,kind,values[i]);runOnUiThread(()->{printBusy=false;if(g==generation){notice("Befehl gesendet. Tatsächlichen Druckerstatus prüfen.");refresh(false);pollJobs();}});}catch(Exception e){runOnUiThread(()->{printBusy=false;if(g==generation)notice(e instanceof IOException?e.getMessage():"Einstellung nicht bestätigt.");});}},"FarmSetting").start();
+     }).show();
+    }).setNegativeButton("Schließen",null).show();
+   });
+  }catch(Exception e){runOnUiThread(()->{printBusy=false;if(g==generation)notice(e instanceof IOException?e.getMessage():"Einstellungen nicht verfügbar.");});}},"FarmSettingCheck").start();
+ });}
  @JavascriptInterface public void openModelCatalog(String source){runOnUiThread(()->external("makerworld".equals(source)?"https://makerworld.com/de":"https://www.makeronline.com/en"));}
  @JavascriptInterface public void listCloudFiles(int page){runOnUiThread(()->fileList(page));}
  @JavascriptInterface public void cloudFileDetail(String id){runOnUiThread(()->fileDetail(id));}
