@@ -48,6 +48,11 @@ sealed class MeshWindow : Form {
  readonly DataGridView grid=new(){ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,Width=850,Height=390,RowHeadersVisible=false};
  readonly List<JsonObject> farms=new(),records=new();
  JsonObject? user; bool busy,initializing; string kind="spools";
+ readonly System.Windows.Forms.Timer liveTimer=new(){Interval=4000};
+ readonly string liveDevice="windows_"+Guid.NewGuid().ToString("N");
+ readonly Label liveResult=new(){AutoSize=true,MaximumSize=new Size(850,0),Font=new Font("Segoe UI",13,FontStyle.Bold)};
+ readonly Label liveStatus=new(){AutoSize=true};
+ string liveSeen="";
  static readonly (string Key,string Label)[] kinds=[("spools","Filament"),("printers","Drucker"),("jobs","Druckhistorie"),("projects","Projekte"),("maintenance","Wartung"),("settings","Druckkosten")];
  static readonly Dictionary<string,string[]> fields=new(){
  ["spools"]=["brand","name","material","color","total","remain","price","location","tag","sku","localCode","tare","lastWeighed"],
@@ -56,7 +61,7 @@ sealed class MeshWindow : Form {
  ["projects"]=["name","desc","status"],["maintenance"]=["name","printer","date","note","status","task","due"],["settings"]=["electric","power"]};
  static readonly Dictionary<string,string> labels=new(){{"brand","Hersteller"},{"name","Name"},{"material","Material"},{"color","Farbe (#RRGGBB)"},{"total","Gewicht (g)"},{"remain","Rest (g)"},{"price","Preis (€)"},{"location","Lagerort"},{"tag","NFC-Tag"},{"sku","Artikelnummer"},{"type","Modell"},{"protocol","Verbindung"},{"status","Status"},{"date","Datum"},{"printer","Drucker"},{"grams","Gramm"},{"hours","Stunden"},{"note","Notiz"},{"project","Projekt"},{"desc","Beschreibung"},{"task","Aufgabe"},{"due","Fällig"},{"electric","Strompreis"},{"power","Leistung"},{"localCode","Lokale Rollen-ID"},{"tare","Leergewicht (g)"},{"lastWeighed","Zuletzt gewogen"}};
  static readonly HashSet<string> numeric=["total","remain","price","grams","hours","electric","power","tare"];
- public MeshWindow(){Text="Layer Mesh";Size=new Size(970,780);MinimumSize=new Size(920,680);BackColor=bg;ForeColor=Color.White;Font=new Font("Segoe UI",11);Controls.Add(root);ShowLogin();FormClosed+=(_,_)=>api.Dispose();}
+ public MeshWindow(){Text="Layer Mesh";Size=new Size(970,780);MinimumSize=new Size(920,680);BackColor=bg;ForeColor=Color.White;Font=new Font("Segoe UI",11);Controls.Add(root);liveTimer.Tick+=async(_,_)=>await PollScan();ShowLogin();FormClosed+=(_,_)=>{liveTimer.Stop();liveTimer.Dispose();api.Dispose();};}
  static string S(JsonNode? n)=>n is JsonValue v&&v.TryGetValue<string>(out var s)?s:n?.ToJsonString()??"";
  static string Get(JsonObject? o,string k)=>S(o?[k]);
  static IEnumerable<JsonObject> Rows(JsonNode? n)=>n is JsonArray a?a.OfType<JsonObject>():Enumerable.Empty<JsonObject>();
@@ -69,7 +74,7 @@ sealed class MeshWindow : Form {
  async Task Run(Func<Task> action){if(busy)return;busy=true;try{status.Text="Verbindung …";await action();status.Text="Bereit";}catch(Exception e){status.Text=e.Message;}finally{busy=false;}}
  void Open(string url)=>Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
  void ShowLogin(bool reg=false){
-  user=null;farms.Clear();records.Clear();grid.Rows.Clear();Reset();root.Controls.Add(TextLabel(reg?"Konto erstellen":"Anmelden",19));
+  liveTimer.Stop();liveSeen="";liveResult.Text="";user=null;farms.Clear();records.Clear();grid.Rows.Clear();Reset();root.Controls.Add(TextLabel(reg?"Konto erstellen":"Anmelden",19));
   var username=Field();var password=Field(true);var name=Field();var invite=Field(true);var repeat=Field(true);
   if(reg){root.Controls.Add(TextLabel("Anzeigename"));root.Controls.Add(name);}
   root.Controls.Add(TextLabel("Benutzername"));root.Controls.Add(username);root.Controls.Add(TextLabel("Passwort"));root.Controls.Add(password);
@@ -89,6 +94,7 @@ sealed class MeshWindow : Form {
   var top=Line(Btn("Abmelden",async()=>{try{await api.Logout();}finally{ShowLogin();}}),Btn("Neue Farm",async()=>{var n=Ask("Farm erstellen","Name");if(n==null)return;await api.Call("farms",HttpMethod.Post,new(){["name"]=n});await LoadFarms();}),Btn("Einladen",async()=>{if(Farm==null||Get(Farm,"role")!="owner")throw new Exception("Nur Farm-Eigentümer können einladen.");var j=await api.Call("farms/"+Id(Farm)+"/invites",HttpMethod.Post,new(){["role"]="member"});MessageBox.Show(this,Get(j,"invite"),"Einladung (7 Tage)");}),Btn("Updates",()=>{Open("https://github.com/Layerworkers/LayerMesh/releases");return Task.CompletedTask;}));
   if(user?["admin"]?.GetValue<bool>()==true)top.Controls.Add(Btn("Administration",async()=>{var a=await api.Call("admin/dashboard");MessageBox.Show(this,S(a["counts"]),"Serverstatus");Open("https://layermesh-cloud.mio-raphael.workers.dev/admin");}));
   root.Controls.Add(top);
+  liveResult.Text="Noch kein Scan";liveStatus.Text="Live-Scan: wartet auf Verbindung";root.Controls.Add(liveResult);root.Controls.Add(liveStatus);
   initializing=true;kindBox.Items.Clear();foreach(var k in kinds)kindBox.Items.Add(k.Label);kindBox.SelectedIndex=0;kind="spools";
   farmBox.SelectionChangeCommitted-=FarmChanged;kindBox.SelectionChangeCommitted-=KindChanged;farmBox.SelectionChangeCommitted+=FarmChanged;kindBox.SelectionChangeCommitted+=KindChanged;
   root.Controls.Add(Line(TextLabel("Farm"),farmBox,TextLabel("Bereich"),kindBox));
@@ -99,7 +105,7 @@ sealed class MeshWindow : Form {
   root.Controls.Add(Line(scan,scanButton,Btn("Wiegen",()=>Weigh(Selected()))));
   grid.BackgroundColor=panel;grid.ForeColor=Color.Black;root.Controls.Add(grid);
   root.Controls.Add(TextLabel("Windows verwaltet gemeinsame Datensätze. Direkte Druckerverbindungen bleiben derzeit in Android."));
-  initializing=false;await LoadFarms();
+  initializing=false;await LoadFarms();liveTimer.Start();
  }
  async void FarmChanged(object? s,EventArgs e){if(!initializing&&!busy)await Run(LoadRecords);}
  async void KindChanged(object? s,EventArgs e){if(!initializing&&!busy&&kindBox.SelectedIndex>=0){kind=kinds[kindBox.SelectedIndex].Key;await Run(LoadRecords);}}
@@ -112,14 +118,36 @@ sealed class MeshWindow : Form {
   foreach(var r in records){var d=r["data"] as JsonObject;grid.Rows.Add(fields[kind].Select(k=>(object)Get(d,k)).ToArray());}
  }
  static string NormalTag(string v)=>v.Trim().Replace(":","").Replace("-","").Replace(" ","").ToUpperInvariant();
- async Task FindSpool(string code){
-  if(string.IsNullOrWhiteSpace(code))return;
+ void ShowScan(string code,JsonObject? data,string source){
+  liveResult.Text=source+": "+(data==null?"Code "+code+" · keine passende Rolle":string.Join(" · ",new[]{Get(data,"brand"),Get(data,"name"),Get(data,"material"),Get(data,"remain")!=""?Get(data,"remain")+" g":""}.Where(x=>x!="")));
+  root.ScrollControlIntoView(liveResult);
+ }
+ async Task<JsonObject?> MatchScan(string code,string serial=""){
+  if(Farm==null)return null;
   if(kind!="spools"){kind="spools";kindBox.SelectedIndex=0;}await LoadRecords();
-  var matches=records.Select((r,i)=>(r,i)).Where(x=>{var d=x.r["data"] as JsonObject;return (Get(d,"tag")!=""&&NormalTag(Get(d,"tag"))==NormalTag(code))||Get(d,"localCode").Equals(code.Trim(),StringComparison.OrdinalIgnoreCase)||Get(x.r,"id").Equals(code.Trim(),StringComparison.OrdinalIgnoreCase);}).ToList();
-  if(matches.Count!=1)throw new Exception(matches.Count==0?"Rolle nicht gefunden. Android-Rollen zuerst in die gemeinsame Farm kopieren.":"Mehrere Treffer. NFC-IDs und doppelte Datensätze prüfen.");
+  var matches=records.Select((r,i)=>(r,i)).Where(x=>{var d=x.r["data"] as JsonObject;return (Get(d,"tag")!=""&&NormalTag(Get(d,"tag"))==NormalTag(serial==""?code:serial))||(serial==""&&(Get(d,"localCode").Equals(code.Trim(),StringComparison.OrdinalIgnoreCase)||Get(x.r,"id").Equals(code.Trim(),StringComparison.OrdinalIgnoreCase)));}).ToList();
+  if(matches.Count!=1)return null;
   grid.ClearSelection();grid.Rows[matches[0].i].Selected=true;grid.CurrentCell=grid.Rows[matches[0].i].Cells[0];
-  var data=matches[0].r["data"] as JsonObject;
-  MessageBox.Show(this,string.Join(Environment.NewLine,fields["spools"].Select(k=>labels.GetValueOrDefault(k,k)+": "+Get(data,k))),"Filamentrolle");
+  return matches[0].r["data"] as JsonObject;
+ }
+ async Task FindSpool(string code){
+  if(string.IsNullOrWhiteSpace(code))return;code=code.Trim();
+  var data=await MatchScan(code);ShowScan(code,data,"Lokaler Scan");
+  try{
+   var j=await api.Call("my/live-scan",HttpMethod.Post,new(){["code"]=code,["device"]=liveDevice,["spool"]=data?.DeepClone()});
+   liveSeen=Get(j["scan"] as JsonObject,"id");liveStatus.Text="Live-Scan: gesendet";
+  }catch{liveStatus.Text="Live-Scan: offline / Cloud nicht erreichbar";}
+ }
+ async Task PollScan(){
+  if(busy||user==null||IsDisposed)return;busy=true;
+  try{
+   var j=await api.Call("my/live-scan");if(IsDisposed)return;liveStatus.Text="Live-Scan: verbunden";
+   var v=j["scan"] as JsonObject;if(v==null||Get(v,"id")==liveSeen)return;
+   if(Get(v,"device")==liveDevice){liveSeen=Get(v,"id");return;}
+   var code=Get(v,"code");var data=v["spool"] as JsonObject;
+   if(data==null&&Farm!=null)data=await MatchScan(code,Get(v,"serial"));
+   if(IsDisposed)return;liveSeen=Get(v,"id");ShowScan(code,data,"Live-Scan vom Handy");
+  }catch{if(!IsDisposed)liveStatus.Text="Live-Scan: offline / Cloud nicht erreichbar";}finally{busy=false;}
  }
  async Task Weigh(JsonObject row){
   if(kind!="spools"||!CanWrite)throw new Exception("Beschreibbare Filamentrolle auswählen.");
