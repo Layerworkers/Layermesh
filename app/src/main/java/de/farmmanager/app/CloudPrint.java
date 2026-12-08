@@ -32,8 +32,17 @@ final class CloudPrint {
         if(other&&!exact)return "mismatch";
         return exact||(!m.isEmpty()&&m.equals(p))||(!profile.isEmpty()&&normalize(model).equals(normalize(profile)))?"match":"unknown";
     }
+    static String thumbnailUrl(String raw){
+        try{
+            if(raw==null||raw.length()>4096)return "";
+            java.net.URI u=new java.net.URI(raw);
+            if(!"https".equals(u.getScheme())||u.getUserInfo()!=null||u.getFragment()!=null||(u.getPort()!=-1&&u.getPort()!=443)||u.getRawPath()==null||u.getRawPath().length()<2)return "";
+            return Arrays.asList("cloud-slice-prod.s3.us-east-2.amazonaws.com","workbentch.s3.us-east-2.amazonaws.com","workbench.s3.us-east-2.amazonaws.com").contains(u.getHost())?u.toASCIIString():"";
+        }catch(Exception e){return "";}
+    }
     static JSONObject summary(JSONObject f)throws JSONException{
         JSONObject out=new JSONObject().put("id",f.optString("id","")).put("gcodeId",f.optString("gcode_id","")).put("name",text(f,"old_filename",text(f,"filename","Druckdatei"))).put("models",names(f)).put("material",text(f,"material_name",""));
+        String thumbnail=thumbnailUrl(f.optString("thumbnail",""));if(!thumbnail.isEmpty())out.put("thumbnail",thumbnail);
         for(String k:new String[]{"estimate","size","supplies_usage","size_x","size_y","size_z","layer_height"}){double n=f.optDouble(k,Double.NaN);if(Double.isFinite(n)&&n>=0)out.put(k,n);}
         return out;
     }
