@@ -6,8 +6,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>Layer-Mesh</AssemblyName>
-    <Version>1.0.12</Version>
+    <Version>1.0.13</Version>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+    <EmbeddedResource Include="../app/src/main/assets/index.html" LogicalName="LayerMesh.index.html" />
+    <EmbeddedResource Include="desktop.js" LogicalName="LayerMesh.desktop.js" />
+    <EmbeddedResource Include="camera.html" LogicalName="LayerMesh.camera.html" />
+    <EmbeddedResource Include="camera.js" LogicalName="LayerMesh.camera.js" />
+  </ItemGroup>
 </Project>
