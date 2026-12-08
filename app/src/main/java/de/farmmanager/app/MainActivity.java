@@ -163,7 +163,7 @@ public class MainActivity extends Activity {
   if(!old.isEmpty()&&legacy!=null)secrets.put(vaultRecordKey(old),legacy);
   // Only migrate the pre-upgrade record if the existing inventory explicitly belongs to this account.
   String owner=getSharedPreferences("farm_data",MODE_PRIVATE).getString("inventory_owner","");
-  if(old.isEmpty()&&!id.isEmpty()&&id.equals(owner)&&legacy!=null&&secrets.get(vaultRecordKey(id))==null)secrets.put(vaultRecordKey(id),legacy);
+  if(old.isEmpty()&&legacy!=null){if(!id.isEmpty()&&id.equals(owner)&&secrets.get(vaultRecordKey(id))==null)secrets.put(vaultRecordKey(id),legacy);else if(owner.isEmpty())secrets.put("vendor_legacy",legacy);}
   vendorAccount=id;vaultChecked=0;secrets.remove("anycubic");
   String local=id.isEmpty()?null:secrets.get(vaultRecordKey(id));
   if(local!=null)secrets.put("anycubic",local);
@@ -180,7 +180,7 @@ public class MainActivity extends Activity {
   try{
    String session=secrets.get("layermesh_session"),key=secrets.get(vaultKey(id));
    if(session==null)return;
-   if(key==null){if(publish)notice("Für die geräteübergreifende Anycubic-Verbindung einmal bei Layer Mesh neu anmelden.");return;}
+   if(key==null){if(publish||revoke)notice("Für die geräteübergreifende Anycubic-Verbindung einmal bei Layer Mesh neu anmelden.");return;}
    if(!publish&&!revoke&&System.currentTimeMillis()-vaultChecked<20000)return;
    vaultChecked=System.currentTimeMillis();
    JSONObject remote=meshHttp("my/vendor-vault","GET",null,session);
@@ -299,8 +299,8 @@ public class MainActivity extends Activity {
       runOnUiThread(()->{
         checkingUpdate=false;
         if(release==null){new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Release-Prüfung fehlgeschlagen: "+(failure==null?"Unbekannter Fehler":failure)).setNegativeButton("Schließen",null).setPositiveButton("Releases öffnen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/releases")).show();return;}
-        if(ReleaseInfo.newer(release.version,"1.0.14"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
-        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.14\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
+        if(ReleaseInfo.newer(release.version,"1.0.15"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
+        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.15\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
       });
     },"FarmUpdates").start();
  }
@@ -444,10 +444,10 @@ public class MainActivity extends Activity {
       if(action.equals("register")||action.equals("passwordLogin")||action.equals("linkCredentials")){String id=meshId(result.getJSONObject("user").getString("id"));secrets.put(vaultKey(id),VendorVault.derive(id,input.getString("password")));}
 
      }
-      if(action.equals("me")){switchVendorAccount(meshId(result.getString("id")));syncVendorVault(false,false);}
+      if(action.equals("me")){switchVendorAccount(meshId(result.getString("id")));vaultChecked=0;syncVendorVault(false,false);}
       if(action.equals("inventory"))syncVendorVault(false,false);
     }finally{if(action.equals("logout")){switchVendorAccount("");secrets.remove("layermesh_session");}}
-   }catch(Exception e){result=new JSONObject();try{result.put("error",e.getMessage()==null?"Cloud-Verbindung fehlgeschlagen.":e.getMessage());}catch(Exception ignored){}}
+   }catch(Exception e){if(action.equals("me"))try{if(secrets.get("layermesh_session")==null)switchVendorAccount("");}catch(Exception ignored){}result=new JSONObject();try{result.put("error",e.getMessage()==null?"Cloud-Verbindung fehlgeschlagen.":e.getMessage());}catch(Exception ignored){}}
    js("meshResult("+JSONObject.quote(requestId)+","+JSONObject.quote(result.toString())+")");
   });
  }
