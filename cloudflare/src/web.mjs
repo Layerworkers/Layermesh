@@ -13,7 +13,7 @@ const routes=[
  [/^me$/,'GET'],[/^farms$/,'GET POST'],[/^farms\/[A-Za-z0-9_-]{1,96}\/members$/,'GET'],[/^farms\/[A-Za-z0-9_-]{1,96}\/invites$/,'POST'],
  [/^farms\/[A-Za-z0-9_-]{1,96}\/records\/(?:spools|printers|jobs|projects|maintenance)$/,'GET'],
  [/^farms\/[A-Za-z0-9_-]{1,96}\/records\/spools\/[A-Za-z0-9_-]{1,96}$/,'PUT DELETE'],
- [/^farms\/[A-Za-z0-9_-]{1,96}\/import-inventory$/,'POST'],[/^my\/inventory$/,'GET'],[/^my\/live-scan$/,'GET POST'],[/^my\/print-relay$/,'GET POST'],[/^logout$/,'POST']
+ [/^farms\/[A-Za-z0-9_-]{1,96}\/import-inventory$/,'POST'],[/^my\/inventory$/,'GET'],[/^my\/live-scan$/,'GET POST'],[/^my\/printer-live$/,'GET'],[/^my\/print-relay$/,'GET POST'],[/^logout$/,'POST']
 ];
 export async function webApi(req,env,handle){
  const url=new URL(req.url),path=url.pathname.slice('/app/api/'.length),method=req.method;
