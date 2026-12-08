@@ -62,3 +62,16 @@ vm.runInContext(section('function inventoryPrinterKey','function inventoryStatus
 assert.equal(vm.runInContext("inventoryRestoreMissing({spools:[{id:'FM-0001',name:'Old'},{id:'FM-0002',name:'Recovered'}],printers:[{name:'Kobra',type:'Kobra 4',cloudId:'123'},{name:'S1',type:'Kobra S1',cloudId:'456'}],next:3})",inventoryContext),true);
 assert.equal(inventoryContext.state.spools.length,2);assert.equal(inventoryContext.state.spools[0].name,'Existing');assert.equal(inventoryContext.state.printers.length,2);assert.equal(inventoryContext.state.next,3);
 console.log('Account recovery adds missing inventory without overwriting existing entries');
+
+const progressContext=vm.createContext({printJobs:[{printer_id:'123',print_status:1,progress:62,remain_time:78,gcode_name:'cube.gcode'},{printer_id:'456',print_status:1,progress:12}],printJobsAt:Date.now(),jobsError:false,fmt:String,E:String,progress:p=>'<bar>'+p+'</bar>'});
+vm.runInContext(section('function printerProgressData','function printerCard'),progressContext);
+const evalProgress=(p,l)=>{progressContext.p=p;progressContext.l=l;return vm.runInContext('printerProgressData(p,l)',progressContext)};
+assert.equal(evalProgress({cloudId:'123'},{online:1,busy:2}).percent,62);
+assert.equal(evalProgress({cloudId:'123'},{online:1,busy:3,progress:0}).percent,0);
+assert.equal(evalProgress({cloudId:'999'},{online:1,busy:2}).percent,null);
+assert.equal(evalProgress({cloudId:'123'},{online:1,busy:1}),null);
+assert.equal(evalProgress({cloudId:'123'},{online:2,busy:2}),null);
+assert.equal(evalProgress({cloudId:'123'},{online:1,busy:2,progress:101}).percent,62);
+progressContext.jobsError=true;assert.equal(evalProgress({cloudId:'123'},{online:1,busy:2}).percent,null);
+progressContext.jobsError=false;progressContext.printJobsAt=Date.now()-120000;assert.equal(evalProgress({cloudId:'123'},{online:1,busy:2}).percent,null);
+console.log('Print progress per printer, zero, offline, idle, invalid and stale job cases passed');
