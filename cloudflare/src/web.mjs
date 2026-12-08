@@ -93,9 +93,12 @@ function client(){
  }
  function rows(kind){return scope==='personal'?(personal?.[kind]||[]):(records[kind]||[]).map(x=>({...x.data,id:x.id,revision:x.revision,updated_at:x.updated_at}))}
  function role(){return farms.find(x=>x.id===farm)?.role}
- async function loadInventory(kinds){
-  if(scope==='personal'){const j=await api('my/inventory');personal=j.inventory;return}
-  if(!farm)return;for(const k of kinds)records[k]=await list(k,farm);
+ async function loadInventory(kinds,ticket){
+  const selectedScope=scope,selectedFarm=farm,owner=user?.id;
+  if(selectedScope==='personal'){const j=await api('my/inventory');if(ticket===version&&user?.id===owner)personal=j.inventory;return}
+  if(!selectedFarm)return;
+  const result={};for(const k of kinds){result[k]=await list(k,selectedFarm);if(ticket!==version||user?.id!==owner)return}
+  if(ticket===version&&user?.id===owner)records={...records,...result};
  }
  function progress(n){let a=el('div',undefined,'progress'),b=el('span');b.style.width=Math.max(0,Math.min(100,n))+'%';return add(a,b)}
  function spoolCard(s){let sw=el('div',undefined,'swatch');if(/^#[a-f0-9]{6}$/i.test(s.color||''))sw.style.background=s.color;
@@ -118,7 +121,7 @@ function client(){
  async function navigate(next){
   clearInterval(scanTimer);scanTimer=null;page=next;let ticket=++version;nav();$('content').replaceChildren(el('p','Daten werden geladen …'));
   try{
-   if(next==='dashboard'||next==='printers'||next==='spools'||next==='scanner')await loadInventory(next==='dashboard'?['printers','spools']:next==='printers'?['printers']:['spools']);
+   if(next==='dashboard'||next==='printers'||next==='spools'||next==='scanner')await loadInventory(next==='dashboard'?['printers','spools']:next==='printers'?['printers']:['spools'],ticket);
    if(ticket!==version||!user)return;
    let b;
    if(next==='dashboard'){const s=rows('spools'),p=rows('printers');b=base('Dashboard','Deine Druckfarm und dein Filamentbestand.');add(b,grid(metric('Drucker',p.length,'Gespeicherte Geräte'),metric('Filamentrollen',s.length,'Im ausgewählten Bestand'),metric('Material',fmt(s.reduce((a,x)=>a+(Number(x.remain)||0),0)/1000)+' kg','Verfügbar')),el('h2','Meine Drucker'),grid(...p.map(printerCard)));if(!p.length)b.append(muted('Noch keine Drucker in diesem Bestand.'))}
@@ -131,7 +134,7 @@ function client(){
   }catch(e){if(ticket===version&&user)$('content').replaceChildren(card(el('h2','Daten konnten nicht geladen werden'),el('p',e.message),btn('Erneut versuchen',()=>navigate(next))))}
  }
  function paintScan(){const e=$('scan-result');if(!e||!lastScan)return;const s=lastScan.spool;e.replaceChildren(el('h2','Scan-Ergebnis'),el('strong',s?[s.brand,s.name,s.material].filter(Boolean).join(' '):lastScan.code),muted(s?fmt(s.remain)+' g verbleibend':'Keine eindeutige Rolle gefunden'),muted(new Date(lastScan.createdAt).toLocaleTimeString('de-DE')))}
- async function pollScan(){const j=await api('my/live-scan');if(j.scan&&j.scan.id!==scanSeen){scanSeen=j.scan.id;lastScan=j.scan;paintScan()}}
+ async function pollScan(){const owner=user?.id,ticket=version;const j=await api('my/live-scan');if(owner!==user?.id||ticket!==version)return;if(j.scan&&j.scan.id!==scanSeen){scanSeen=j.scan.id;lastScan=j.scan;paintScan()}}
  $('theme').onclick=()=>{document.body.classList.toggle('dark');try{localStorage.setItem('lm-web-theme',document.body.classList.contains('dark')?'dark':'light')}catch{}};
  try{if(localStorage.getItem('lm-web-theme')==='dark')document.body.classList.add('dark')}catch{}
  run(async()=>{try{user=await api('me');await loadFarms();await navigate('dashboard')}catch(e){login();if(e.message!=='Bitte anmelden.')note(e.message,true)}});
