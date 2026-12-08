@@ -53,6 +53,27 @@ final class CloudReader {
     if(!(raw instanceof JSONObject)||((JSONObject)raw).optString("msgid","").isEmpty())throw new IOException("Keine Auftragsquittung.");
     return ((JSONObject)raw).getString("msgid");
  }
+ synchronized void controlPrint(String printer,String project,String action)throws Exception{
+    if(!CloudPrint.id(printer)||!CloudPrint.id(project)||!owned.contains(printer))throw new IOException("Drucker oder Auftrag nicht im Konto.");
+    Object raw=get("/v2/printer/info?id="+printer);
+    if(!(raw instanceof JSONObject))throw new IOException("Druckerstatus fehlt.");
+    JSONObject info=(JSONObject)raw;
+    if(!printer.equals(info.optString("id"))||info.optInt("device_status")!=1)throw new IOException("Drucker nicht online.");
+    JSONArray rows=jobs();JSONObject active=null;
+    for(int i=0;i<rows.length();i++){JSONObject j=rows.optJSONObject(i);if(j!=null&&printer.equals(j.optString("printer_id"))&&j.optInt("print_status")==1){if(active!=null)throw new IOException("Auftrag nicht eindeutig.");active=j;}}
+    if(active==null||!project.equals(active.optString("id")))throw new IOException("Auftrag geändert oder bereits beendet.");
+    int busy=info.optInt("is_printing"),pause=active.optInt("pause",-1);
+    int order;
+    switch(action){
+      case "pause":if(busy!=2||pause!=0)throw new IOException("Druck läuft nicht.");order=2;break;
+      case "resume":if(busy!=3||pause<=0)throw new IOException("Druck ist nicht pausiert.");order=3;break;
+      case "stop":if(busy!=2&&busy!=3)throw new IOException("Kein aktiver Druck.");order=4;break;
+      default:throw new IOException("Unbekannte Aktion.");
+    }
+    JSONObject payload=new JSONObject().put("order_id",order).put("printer_id",Long.parseLong(printer)).put("project_id",Long.parseLong(project)).put("data",JSONObject.NULL).put("ams_info",JSONObject.NULL).put("settings",JSONObject.NULL);
+    Object response=request("/work/operation/sendOrder",payload);
+    if(!(response instanceof JSONObject)||((JSONObject)response).optString("msgid","").isEmpty())throw new IOException("Keine Auftragsquittung. Status am Drucker prüfen, nicht erneut senden.");
+ }
  JSONArray jobs()throws Exception{
     Object raw=get("/work/project/getProjects?page=1&limit=100");
     if(!(raw instanceof JSONArray))throw new IOException("Druckaufträge nicht verfügbar.");return (JSONArray)raw;
