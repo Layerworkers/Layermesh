@@ -286,6 +286,31 @@ function cleanInventory(value){
  });}
  return {spools:list(value.spools,['id','brand','name','material','color','total','remain','price','location','tag','sku','tare','lastWeighed'],'spool'),printers:list(value.printers,['name','brand','type','protocol','cloudId','localId','slots','ace','provider','status'],'printer'),next:Number.isSafeInteger(value.next)&&value.next>0?value.next:1};
 }
+async function cameraRelay(req,db,user,operation){
+ const method=req.method;if(operation==='main'&&!['GET','POST'].includes(method)||operation!=='main'&&method!=='POST')fail(405,'Methode nicht erlaubt.');
+ const v=method==='POST'?await body(req,40000):null;
+ async function run(){
+  if(operation==='main'&&v){
+   if(typeof v.printer!=='string'||!/^[1-9][0-9]{0,18}$/.test(v.printer)||typeof v.key!=='string'||!/^[A-Za-z0-9+/]{392}$/.test(v.key))fail(400,'Kamera-Anfrage ungültig.');
+   const live=await one(db,'SELECT data,updated_at FROM printer_live WHERE user_id=?',user.id).catch(e=>{if(/no such table.*printer_live/i.test(String(e?.message)))return null;throw e;});
+   if(!live||live.updated_at<now()-90000||!JSON.parse(live.data).some(p=>p.id===v.printer&&p.online===1))fail(409,'Keine aktuelle Druckerverbindung.');
+   const old=await one(db,'SELECT created_at,state FROM web_camera WHERE user_id=?',user.id);
+   if(old&&old.created_at>=now()-120000&&['waiting','claimed'].includes(old.state))fail(409,'Eine Kamera-Anfrage läuft bereits.');
+   const id=random('cam_');await exec(db,'INSERT INTO web_camera(user_id,request_id,printer,public_key,created_at,state,sealed) VALUES(?,?,?,?,?,\'waiting\',NULL) ON CONFLICT(user_id) DO UPDATE SET request_id=excluded.request_id,printer=excluded.printer,public_key=excluded.public_key,created_at=excluded.created_at,state=excluded.state,sealed=NULL',user.id,id,v.printer,v.key,now());return json({id},201);
+  }
+  if(operation==='claim'){
+   const id=identifier(v.id);const r=await exec(db,"UPDATE web_camera SET state='claimed' WHERE user_id=? AND request_id=? AND state='waiting' AND created_at>=?",user.id,id,now()-120000);return json({claimed:!!changed(r)});
+  }
+  if(operation==='reply'){
+   const id=identifier(v.id);const sealed=v.sealed;
+   if(sealed!==null&&(typeof sealed!=='string'||sealed.length>30000||!/^v1\.[A-Za-z0-9+/]{342}==\.[A-Za-z0-9+/]{16}\.[A-Za-z0-9+/]+={0,2}$/.test(sealed)))fail(400,'Kamerapakete ungültig.');
+   const r=await exec(db,"UPDATE web_camera SET state=?,sealed=? WHERE user_id=? AND request_id=? AND state='claimed' AND created_at>=?",sealed?'ready':'denied',sealed,user.id,id,now()-120000);return json({accepted:!!changed(r)});
+  }
+  const row=await one(db,'SELECT * FROM web_camera WHERE user_id=? AND created_at>=?',user.id,now()-120000);
+  return json({camera:row?{id:row.request_id,printer:row.printer,key:row.public_key,state:row.state,sealed:row.sealed}:null});
+ }
+ try{return await run()}catch(e){if(!/no such table.*web_camera/i.test(String(e?.message)))throw e;await exec(db,'CREATE TABLE IF NOT EXISTS web_camera (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, request_id TEXT NOT NULL, printer TEXT NOT NULL, public_key TEXT NOT NULL, created_at INTEGER NOT NULL, state TEXT NOT NULL, sealed TEXT)');return run();}
+}
 async function printerLive(req,db,user){
  if(!['GET','POST'].includes(req.method))fail(405,'Methode nicht erlaubt.');
  const incoming=req.method==='POST'?await body(req):null;
@@ -448,6 +473,9 @@ async function handle(req,env){
    if(!changed(results[1]))fail(409,'Schlüssel wurde inzwischen geändert.');
    return json({loginKey:next,...await issue(db,user)});
  }
+ if(url.pathname==='/v1/my/camera-relay')return cameraRelay(req,db,user,'main');
+ if(url.pathname==='/v1/my/camera-relay/claim')return cameraRelay(req,db,user,'claim');
+ if(url.pathname==='/v1/my/camera-relay/reply')return cameraRelay(req,db,user,'reply');
  if(url.pathname==='/v1/my/printer-live')return printerLive(req,db,user);
  if(url.pathname==='/v1/my/print-relay')return printRelay(req,db,user);
  if(url.pathname==='/v1/my/vendor-vault')return vendorVault(req,db,user);
