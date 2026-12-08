@@ -151,12 +151,63 @@ public class MainActivity extends Activity {
   d.setContentView(root);d.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
   d.setOnDismissListener(x->{loginDialog=null;loginWeb=null;w.stopLoading();w.destroy();enableNfc(false);});d.show();d.getWindow().setLayout(-1,-1);w.loadUrl("https://cloud-universe.anycubic.com/file");
  }
+ private volatile String vendorAccount="";
+ private long vaultChecked=0;
+ private String vaultRecordKey(String id){return "vendor_"+id;}
+ private String vaultKey(String id){return "vault_key_"+id;}
+ private String vaultRevisionKey(String id){return "vault_revision_"+id;}
+ private void clearVendorUi(){generation++;busy=false;cloud=null;cloudTimer.removeCallbacks(poll);if(cameraViewer!=null)cameraViewer.dismiss();PrintMonitor.reset(MainActivity.this);js("cloudDisconnected()");}
+ private void switchVendorAccount(String id)throws Exception{
+  if(id.equals(vendorAccount))return;
+  String old=vendorAccount;String legacy=secrets.get("anycubic");
+  if(!old.isEmpty()&&legacy!=null)secrets.put(vaultRecordKey(old),legacy);
+  // Only migrate the pre-upgrade record if the existing inventory explicitly belongs to this account.
+  String owner=getSharedPreferences("farm_data",MODE_PRIVATE).getString("inventory_owner","");
+  if(old.isEmpty()&&!id.isEmpty()&&id.equals(owner)&&legacy!=null&&secrets.get(vaultRecordKey(id))==null)secrets.put(vaultRecordKey(id),legacy);
+  vendorAccount=id;vaultChecked=0;secrets.remove("anycubic");
+  String local=id.isEmpty()?null:secrets.get(vaultRecordKey(id));
+  if(local!=null)secrets.put("anycubic",local);
+  runOnUiThread(()->{if(!id.equals(vendorAccount))return;clearVendorUi();if(!id.isEmpty())restoreSession(false);});
+ }
+ private void storeVendorRecord(String raw)throws Exception{
+  String id=vendorAccount;if(id.isEmpty())throw new IOException("Bitte zuerst bei Layer Mesh anmelden.");
+  secrets.put(vaultRecordKey(id),raw);secrets.put("anycubic",raw);
+  meshExecutor.execute(()->{if(id.equals(vendorAccount))syncVendorVault(true,false);});
+ }
+ // Only encrypted envelopes cross the Layer Mesh server. No Anycubic token enters JavaScript.
+ private void syncVendorVault(boolean publish,boolean revoke){
+  String id=vendorAccount;if(id.isEmpty())return;
+  try{
+   String session=secrets.get("layermesh_session"),key=secrets.get(vaultKey(id));
+   if(session==null)return;
+   if(key==null){if(publish)notice("Für die geräteübergreifende Anycubic-Verbindung einmal bei Layer Mesh neu anmelden.");return;}
+   if(!publish&&!revoke&&System.currentTimeMillis()-vaultChecked<20000)return;
+   vaultChecked=System.currentTimeMillis();
+   JSONObject remote=meshHttp("my/vendor-vault","GET",null,session);
+   if(!id.equals(vendorAccount))return;
+   long revision=remote.getLong("revision");String known=secrets.get(vaultRevisionKey(id));String local=secrets.get(vaultRecordKey(id));
+   if(revoke||publish&&local!=null||revision==0&&local!=null){
+    Object envelope=revoke?JSONObject.NULL:VendorVault.encrypt(id,key,local);
+    JSONObject result=meshHttp("my/vendor-vault","PUT",new JSONObject().put("revision",revision).put("envelope",envelope),session);
+    secrets.put(vaultRevisionKey(id),Long.toString(result.getLong("revision")));return;
+   }
+   if(revision==0||Long.toString(revision).equals(known))return;
+   if(remote.isNull("envelope")){
+    secrets.remove(vaultRecordKey(id));secrets.remove("anycubic");secrets.put(vaultRevisionKey(id),Long.toString(revision));
+    runOnUiThread(()->{if(id.equals(vendorAccount))clearVendorUi();});return;
+   }
+   String raw=VendorVault.decrypt(id,key,remote.getString("envelope"));JSONObject r=new JSONObject(raw);
+   if(r.getString("token").length()<20||!r.getString("app").matches("[A-Za-z0-9]{32}")||!r.getString("secret").matches("[A-Za-z0-9]{32}"))throw new IOException("Sitzungsdaten ungültig.");
+   secrets.put(vaultRecordKey(id),raw);secrets.put("anycubic",raw);secrets.put(vaultRevisionKey(id),Long.toString(revision));
+   runOnUiThread(()->{if(id.equals(vendorAccount)){clearVendorUi();restoreSession(false);}});
+  }catch(Exception e){if(publish||revoke)notice("Gemeinsame Anycubic-Sitzung nicht bestätigt. Server oder Layer-Mesh-Anmeldung prüfen.");}
+ }
  private void connectBrowserToken(String token,boolean store){
     int g=++generation;busy=true;cloud=null;js("cloudLoading()");new Thread(()->{
       try{
         CloudReader c=CloudReader.fromBrowserToken(token);org.json.JSONArray rows=c.read(true);
         runOnUiThread(()->{if(g!=generation)return;cloud=c;busy=false;
-          if(store)try{JSONObject record=c.sessionRecord("browser");PrintMonitor.reset(MainActivity.this);secrets.put("anycubic",record.toString());android.webkit.CookieManager.getInstance().flush();}
+          if(store)try{JSONObject record=c.sessionRecord("browser");PrintMonitor.reset(MainActivity.this);storeVendorRecord(record.toString());android.webkit.CookieManager.getInstance().flush();}
           catch(Exception e){notice("Anmeldung konnte nicht dauerhaft gespeichert werden.");}
           js("cloudResult("+JSONObject.quote(rows.toString())+")");scheduleCloud();pollJobs();
         });
@@ -165,6 +216,7 @@ public class MainActivity extends Activity {
  }
  private void restoreSession(boolean interactive){
     if(busy)return;
+    if(vendorAccount.isEmpty()){if(interactive)notice("Bitte zuerst bei Layer Mesh anmelden.");return;}
     try{
       String saved=secrets.get("anycubic");
       if(saved!=null){
@@ -178,7 +230,7 @@ public class MainActivity extends Activity {
     if(interactive)loginCloud();
  }
  private void saveManualSession(String a,String b,String t){
-    try{JSONObject r=new JSONObject();r.put("mode","manual");r.put("app",a);r.put("secret",b);r.put("token",t);secrets.put("anycubic",r.toString());}
+    try{JSONObject r=new JSONObject();r.put("mode","manual");r.put("app",a);r.put("secret",b);r.put("token",t);storeVendorRecord(r.toString());}
     catch(Exception e){notice("Anmeldung konnte nicht dauerhaft gespeichert werden.");}
  }
  private void cloudCamera(String id){
@@ -389,8 +441,12 @@ public class MainActivity extends Activity {
      if(action.equals("login")||action.equals("join")||action.equals("rotateKey")||action.equals("register")||action.equals("passwordLogin")||action.equals("linkCredentials")){
       String session=result.getString("session");if(!session.matches("fms_[a-f0-9]{64}"))throw new IOException("Ungültige Sitzung.");
       secrets.put("layermesh_session",session);result.remove("session");
+      if(action.equals("register")||action.equals("passwordLogin")||action.equals("linkCredentials")){String id=meshId(result.getJSONObject("user").getString("id"));secrets.put(vaultKey(id),VendorVault.derive(id,input.getString("password")));}
+
      }
-    }finally{if(action.equals("logout"))secrets.remove("layermesh_session");}
+      if(action.equals("me")){switchVendorAccount(meshId(result.getString("id")));syncVendorVault(false,false);}
+      if(action.equals("inventory"))syncVendorVault(false,false);
+    }finally{if(action.equals("logout")){switchVendorAccount("");secrets.remove("layermesh_session");}}
    }catch(Exception e){result=new JSONObject();try{result.put("error",e.getMessage()==null?"Cloud-Verbindung fehlgeschlagen.":e.getMessage());}catch(Exception ignored){}}
    js("meshResult("+JSONObject.quote(requestId)+","+JSONObject.quote(result.toString())+")");
   });
@@ -428,7 +484,7 @@ public class MainActivity extends Activity {
 
  @JavascriptInterface public void checkUpdates(){runOnUiThread(MainActivity.this::checkUpdates);}
 
- @JavascriptInterface public void ready(){runOnUiThread(()->{if(pageReady)return;pageReady=true;enableNfc(false);restoreSession(false);});}
+ @JavascriptInterface public void ready(){runOnUiThread(()->{if(pageReady)return;pageReady=true;enableNfc(false);});}
  @JavascriptInterface public String getInventoryOwner(){return getSharedPreferences("farm_data",MODE_PRIVATE).getString("inventory_owner","");}
  @JavascriptInterface public boolean setInventoryOwner(String owner){if(owner==null||!owner.matches("[A-Za-z0-9_-]{1,96}"))return false;SharedPreferences p=getSharedPreferences("farm_data",MODE_PRIVATE);String old=p.getString("inventory_owner","");return (old.isEmpty()||old.equals(owner))&&p.edit().putString("inventory_owner",owner).commit();}
  @JavascriptInterface public String getLocalData(){try{return getSharedPreferences("farm_data",MODE_PRIVATE).getString("state","");}catch(Exception e){return "";}}
@@ -455,7 +511,7 @@ public class MainActivity extends Activity {
  });}
  @JavascriptInterface public void configureCloud(){runOnUiThread(MainActivity.this::configure);}
  @JavascriptInterface public void refreshCloud(){runOnUiThread(()->refresh(false));}
- @JavascriptInterface public void disconnectCloud(){runOnUiThread(()->{generation++;busy=false;cloud=null;secrets.remove("anycubic");PrintMonitor.reset(MainActivity.this);cloudTimer.removeCallbacks(poll);if(cameraViewer!=null)cameraViewer.dismiss();android.webkit.CookieManager.getInstance().removeAllCookies(null);android.webkit.WebStorage.getInstance().deleteOrigin("https://cloud-universe.anycubic.com");android.webkit.WebStorage.getInstance().deleteOrigin("https://uc.makeronline.com");js("cloudDisconnected()");});}
+ @JavascriptInterface public void disconnectCloud(){runOnUiThread(()->{generation++;busy=false;cloud=null;String id=vendorAccount;secrets.remove("anycubic");secrets.remove(vaultRecordKey(id));meshExecutor.execute(()->{if(id.equals(vendorAccount))syncVendorVault(false,true);});PrintMonitor.reset(MainActivity.this);cloudTimer.removeCallbacks(poll);if(cameraViewer!=null)cameraViewer.dismiss();android.webkit.CookieManager.getInstance().removeAllCookies(null);android.webkit.WebStorage.getInstance().deleteOrigin("https://cloud-universe.anycubic.com");android.webkit.WebStorage.getInstance().deleteOrigin("https://uc.makeronline.com");js("cloudDisconnected()");});}
  @JavascriptInterface public void openOfficialApp(){runOnUiThread(MainActivity.this::official);}
  @JavascriptInterface public void openCloud(){runOnUiThread(()->external("https://cloud-universe.anycubic.com/"));}
  @JavascriptInterface public void openCamera(String url){runOnUiThread(()->{try{Uri u=Uri.parse(url);if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null)throw new IllegalArgumentException();new AlertDialog.Builder(MainActivity.this).setTitle("Kameralink öffnen").setMessage(u.getHost()+" – externe App").setNegativeButton("Abbrechen",null).setPositiveButton("Öffnen",(d,w)->external(url)).show();}catch(Exception e){notice("Gültige HTTPS-Adresse erforderlich.");}});}
