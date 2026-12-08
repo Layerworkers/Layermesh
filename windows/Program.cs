@@ -110,9 +110,10 @@ sealed class MeshWindow:Form {
  const string Home="https://layermesh.local/index.html";
  readonly Store store=new();readonly MeshApi api;readonly WebView2 web=new(){Dock=DockStyle.Fill};
  readonly System.Windows.Forms.Timer timer=new(){Interval=60000};
+ readonly HttpClient thumbnails=new(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(6)};
  Vendor? vendor;string account="";bool refreshing,printing,decoding;int generation;DateTime lastPrint=DateTime.MinValue;
  CoreWebView2Environment? environment;
- public MeshWindow(){Text="Layer Mesh";Width=1440;Height=900;MinimumSize=new Size(850,600);BackColor=Color.FromArgb(23,37,45);Controls.Add(web);api=new(store);Shown+=async(_,_)=>await Init();timer.Tick+=async(_,_)=>{await SyncVault();await RefreshVendor();};FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();api.Dispose();vendor?.Dispose();};}
+ public MeshWindow(){Text="Layer Mesh";Width=1440;Height=900;MinimumSize=new Size(850,600);BackColor=Color.FromArgb(23,37,45);Controls.Add(web);api=new(store);Shown+=async(_,_)=>await Init();timer.Tick+=async(_,_)=>{await SyncVault();await RefreshVendor();};FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();api.Dispose();thumbnails.Dispose();vendor?.Dispose();};}
  static string Resource(string name){using var s=typeof(MeshWindow).Assembly.GetManifestResourceStream(name)??throw new Exception("Ressource fehlt.");using var r=new StreamReader(s);return r.ReadToEnd();}
  async Task Init(){try{
   string folder=Path.Combine(store.Root,"ui");Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"index.html"),Resource("LayerMesh.index.html").Replace("const liveScanDevice='android_'","const liveScanDevice='windows_'").Replace("if(printRelayBusy||","if(window.FarmAndroid?.desktop||printRelayBusy||").Replace("Live-Scan vom PC","Live-Scan vom anderen Gerät"),Encoding.UTF8);
@@ -123,7 +124,20 @@ sealed class MeshWindow:Form {
   core.NavigationStarting+=(_,e)=>{if(e.Uri!=Home)e.Cancel=true;};
   core.NewWindowRequested+=(_,e)=>e.Handled=true;
   core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
-  core.WebResourceRequested+=(_,e)=>{if(!e.Request.Uri.StartsWith("https://layermesh.local/",StringComparison.Ordinal)&&!e.Request.Uri.StartsWith("blob:",StringComparison.Ordinal)&&!e.Request.Uri.StartsWith("data:",StringComparison.Ordinal))e.Response=environment.CreateWebResourceResponse(new MemoryStream(),403,"Blocked","");};
+  core.WebResourceRequested+=async(_,e)=>{
+   if(e.Request.Uri.StartsWith("https://layermesh.local/",StringComparison.Ordinal)||e.Request.Uri.StartsWith("blob:",StringComparison.Ordinal)||e.Request.Uri.StartsWith("data:",StringComparison.Ordinal))return;
+   var d=e.GetDeferral();
+   try{
+    if(e.ResourceContext!=CoreWebView2WebResourceContext.Image||e.Request.Method!="GET"||!Vendor.ThumbnailAllowed(e.Request.Uri))throw new Exception();
+    using var req=new HttpRequestMessage(HttpMethod.Get,e.Request.Uri);
+    using var res=await thumbnails.SendAsync(req,HttpCompletionOption.ResponseHeadersRead);
+    string type=res.Content.Headers.ContentType?.MediaType??"";
+    if(res.StatusCode!=HttpStatusCode.OK||!new[]{"image/png","image/jpeg","image/webp"}.Contains(type)||res.Content.Headers.ContentLength>1500000)throw new Exception();
+    using var stream=await res.Content.ReadAsStreamAsync();using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(5));var result=new MemoryStream();var buf=new byte[8192];int n;
+    while((n=await stream.ReadAsync(buf.AsMemory(),cts.Token))>0){if(result.Length+n>1500000){result.Dispose();throw new Exception();}result.Write(buf,0,n);}
+    result.Position=0;e.Response=environment.CreateWebResourceResponse(result,200,"OK","Content-Type: "+type+"\r\nCache-Control: private, max-age=120");
+   }catch{e.Response=environment.CreateWebResourceResponse(new MemoryStream(),403,"Blocked","");}finally{d.Complete();}
+  };
   core.PermissionRequested+=(_,e)=>{e.State=e.Uri.StartsWith("https://layermesh.local/",StringComparison.Ordinal)&&e.PermissionKind==CoreWebView2PermissionKind.Camera&&MessageBox.Show(this,"Webcam für QR-Scanner freigeben?","Kamera",MessageBoxButtons.YesNo)==DialogResult.Yes?CoreWebView2PermissionState.Allow:CoreWebView2PermissionState.Deny;};
   core.WebMessageReceived+=async(_,e)=>{if(e.Source==Home)await Message(e.WebMessageAsJson);};
   await core.AddScriptToExecuteOnDocumentCreatedAsync(Resource("LayerMesh.desktop.js"));core.Navigate(Home);
