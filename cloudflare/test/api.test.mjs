@@ -162,9 +162,9 @@ test('account recovery page and current auth capability',async()=>{
  assert.equal((await r('my/print-relay','POST',{action:'request',kind:'prepare',file:'999',printer:'456'},second.session)).status,409);
  const sent=await r('my/print-relay','POST',{action:'request',kind:'prepare',file:'123',printer:'456'},second.session);
  assert.equal(sent.status,200);assert.equal(sent.request.kind,'prepare');
- const request=(await r('my/print-relay','GET',undefined,a.session)).request;
- assert.equal((await r('my/print-relay','POST',{action:'ack',id:request.id},other.session)).claimed,false);
- assert.equal((await r('my/print-relay','POST',{action:'ack',id:request.id},a.session)).claimed,true);
- assert.equal((await r('my/print-relay','POST',{action:'ack',id:request.id},a.session)).claimed,false);
+ const job=(await r('my/print-relay','GET',undefined,a.session)).request;
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.id},other.session)).claimed,false);
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.id},a.session)).claimed,true);
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.id},a.session)).claimed,false);
  assert.equal((await r('my/print-relay','GET',undefined,a.session)).request,null);
  });
