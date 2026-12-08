@@ -356,6 +356,8 @@ public class MainActivity extends Activity {
      case "logout":path="logout";method="POST";break;
      case "farms":path="farms";break;
      case "inventory":path="my/inventory";break;
+     case "printRelay":path="my/print-relay";break;
+     case "writePrintRelay":path="my/print-relay";method="POST";data=input;break;
      case "writeInventory":path="my/inventory";method="PUT";data=input;break;
      case "liveScan":path="my/live-scan";break;
      case "sendScan":path="my/live-scan";method="POST";data=input;break;
