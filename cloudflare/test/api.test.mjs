@@ -116,3 +116,55 @@ test('account recovery page and current auth capability',async()=>{
  assert.equal(j.user.admin,true);
  assert.equal((await r('password-login','POST',{username:'owner',verifier:'f'.repeat(64)})).user.id,a.user.id);
 });
+
+ test('live scans are account-private and visible to two sessions',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const second=await r('login','POST',{loginKey:a.loginKey});
+ const invite=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const b=await r('join','POST',{invite:invite.invite,name:'Other'});
+ assert.equal((await r('my/live-scan')).status,401);
+ assert.equal((await r('my/live-scan','GET',undefined,a.session)).scan,null);
+ const sent=await r('my/live-scan','POST',{code:'FM-0001',device:'android_1',spool:{name:'PLA',remain:748,token:'secret'}},a.session);
+ assert.equal(sent.status,201);assert.equal(sent.scan.spool.remain,748);assert.equal(sent.scan.spool.token,undefined);
+ assert.equal((await r('my/live-scan','GET',undefined,second.session)).scan.id,sent.scan.id);
+ assert.equal((await r('my/live-scan','GET',undefined,b.session)).scan,null);
+ assert.equal((await r('my/live-scan','POST',{code:'',device:'windows_1'},second.session)).status,400);
+ const reply=await r('my/live-scan','POST',{code:'OTHER',device:'windows_1'},second.session);
+ assert.equal((await r('my/live-scan','GET',undefined,a.session)).scan.id,reply.scan.id);
+ });
+
+ test('account inventory survives a new session, rejects empty replacement and excludes credentials',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const b=await r('login','POST',{loginKey:a.loginKey});
+ const invite=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const other=await r('join','POST',{invite:invite.invite,name:'Other'});
+ const data={spools:[{id:'FM-0001',name:'Black',color:'#121212',total:1000,remain:750}],printers:[{name:'Kobra',cloudId:'123',slots:['FM-0001'],token:'secret',address:'192.168.1.1'}],next:2};
+ assert.equal((await r('my/inventory','GET',undefined,a.session)).revision,0);
+ const saved=await r('my/inventory','PUT',{revision:0,data},a.session);assert.equal(saved.status,200);assert.equal(saved.inventory.printers[0].token,undefined);assert.equal(saved.inventory.printers[0].address,undefined);
+ assert.equal((await r('my/inventory','GET',undefined,b.session)).inventory.spools[0].remain,750);
+ assert.equal((await r('my/inventory','GET',undefined,other.session)).inventory,null);
+ assert.equal((await r('my/inventory','PUT',{revision:0,data},b.session)).status,409);
+ assert.equal((await r('my/inventory','PUT',{revision:1,data:{spools:[],printers:[],next:1}},b.session)).status,409);
+ assert.equal((await r('my/inventory','GET',undefined,a.session)).inventory.printers.length,1);
+ });
+
+ test('print file handoff is private, requires a known file and can be claimed once',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const second=await r('login','POST',{loginKey:a.loginKey});
+ const invite=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const other=await r('join','POST',{invite:invite.invite,name:'Other'});
+ assert.equal((await r('my/print-relay','POST',{action:'publish',files:[{id:'123',name:'cube.gcode'}]},a.session)).status,200);
+ assert.equal((await r('my/print-relay','GET',undefined,second.session)).files.length,1);
+ assert.equal((await r('my/print-relay','GET',undefined,other.session)).files.length,0);
+ assert.equal((await r('my/print-relay','POST',{action:'request',kind:'prepare',file:'999',printer:'456'},second.session)).status,409);
+ const sent=await r('my/print-relay','POST',{action:'request',kind:'prepare',file:'123',printer:'456'},second.session);
+ assert.equal(sent.status,200);assert.equal(sent.request.kind,'prepare');
+ const job=(await r('my/print-relay','GET',undefined,a.session)).request;
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.id},other.session)).claimed,false);
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.id},a.session)).claimed,true);
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.id},a.session)).claimed,false);
+ assert.equal((await r('my/print-relay','GET',undefined,a.session)).request,null);
+ });

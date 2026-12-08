@@ -21,11 +21,11 @@ function text(v,n,label){if(typeof v!=='string'||!v.trim()||v.length>n)fail(400,
 function identifier(v){if(typeof v!=='string'||!/^[A-Za-z0-9_-]{1,96}$/.test(v))fail(400,'Ungültige ID.');return v;}
 function bearer(req){let a=req.headers.get('Authorization')||'';return a.startsWith('Bearer ')?a.slice(7):'';}
 function key(v,prefix){if(typeof v!=='string'||!new RegExp('^'+prefix+'[a-f0-9]{64}$').test(v))fail(401,'Zugangsdaten ungültig.');return v;}
-async function body(req){
+async function body(req,max=MAX_BODY){
  if(!(req.headers.get('Content-Type')||'').toLowerCase().startsWith('application/json'))fail(415,'JSON erwartet.');
- if(Number(req.headers.get('Content-Length')||0)>MAX_BODY)fail(413,'Anfrage zu groß.');
+ if(Number(req.headers.get('Content-Length')||0)>max)fail(413,'Anfrage zu groß.');
  const reader=req.body?.getReader();if(!reader)fail(400,'JSON fehlt.');
- let parts=[],size=0;try{for(;;){let {done,value}=await reader.read();if(done)break;size+=value.length;if(size>MAX_BODY){await reader.cancel();fail(413,'Anfrage zu groß.');}parts.push(value);}}finally{reader.releaseLock();}
+ let parts=[],size=0;try{for(;;){let {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();fail(413,'Anfrage zu groß.');}parts.push(value);}}finally{reader.releaseLock();}
  let raw=new Uint8Array(size),offset=0;for(const p of parts){raw.set(p,offset);offset+=p.length;}
  try{const v=JSON.parse(new TextDecoder().decode(raw));if(!v||typeof v!=='object'||Array.isArray(v))throw Error();return v;}catch{fail(400,'Ungültiges JSON.');}
 }
@@ -246,6 +246,97 @@ async function tutorials(req,db,user,p){
  const stepsJson=JSON.stringify(steps);if(encoder.encode(stepsJson).length>16000)fail(413,'Tutorial zu groß.');
  await exec(db,'INSERT INTO tutorials(id,title,steps,published,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,steps=excluded.steps,published=excluded.published,updated_at=excluded.updated_at',id,title,stepsJson,v.published===true?1:0,now());return json({ok:true});
 }
+function cleanInventory(value){
+ if(!value||typeof value!=='object'||!Array.isArray(value.spools)||!Array.isArray(value.printers)||value.spools.length>1000||value.printers.length>200)fail(400,'Inventar ungültig.');
+ function list(rows,keys,limit){const ids=new Set();return rows.map(r=>{
+  if(!r||typeof r!=='object'||Array.isArray(r))fail(400,'Eintrag ungültig.');
+  const out={};for(const k of keys){let v=r[k];if(typeof v==='string'&&v.length<=2000||typeof v==='number'&&Number.isFinite(v)||typeof v==='boolean')out[k]=v;
+   else if(k==='slots'&&Array.isArray(v)&&v.length<=64&&v.every(s=>typeof s==='string'&&s.length<=96))out[k]=v;}
+  if(limit==='spool'){if(!/^FM-\d{1,12}$/.test(out.id||'')||ids.has(out.id)||typeof out.total!=='number'||typeof out.remain!=='number'||out.total<=0||out.remain<0||out.remain>out.total||!/^#[a-f0-9]{6}$/i.test(out.color||''))fail(400,'Filamentdaten ungültig.');ids.add(out.id);}
+  if(limit==='printer'&&(!out.name||!Array.isArray(out.slots)))fail(400,'Druckerdaten ungültig.');
+  return out;
+ });}
+ return {spools:list(value.spools,['id','brand','name','material','color','total','remain','price','location','tag','sku','tare','lastWeighed'],'spool'),printers:list(value.printers,['name','brand','type','protocol','cloudId','localId','slots','ace','provider','status'],'printer'),next:Number.isSafeInteger(value.next)&&value.next>0?value.next:1};
+}
+async function printRelay(req,db,user){
+ if(!['GET','POST'].includes(req.method))fail(405,'Methode nicht erlaubt.');
+ const v=req.method==='POST'?await body(req):null;
+ if(v&&!['publish','request','ack'].includes(v.action))fail(400,'Aktion ungültig.');
+ const printId=x=>typeof x==='string'&&/^[1-9][0-9]{0,18}$/.test(x);
+ async function run(){
+  if(v){
+   await exec(db,'INSERT OR IGNORE INTO print_relay(user_id) VALUES(?)',user.id);
+   if(v.action==='publish'){
+    if(!Array.isArray(v.files)||v.files.length>100)fail(400,'Dateiliste ungültig.');
+    const files=v.files.map(f=>{if(!f||!printId(f.id))fail(400,'Datei-ID ungültig.');return {id:f.id,name:text(f.name||'Druckdatei',240,'Dateiname')};});
+    await exec(db,'UPDATE print_relay SET files=?,files_at=? WHERE user_id=?',JSON.stringify(files),now(),user.id);
+   }else if(v.action==='request'){
+    const kind=v.kind;if(!['refresh','prepare'].includes(kind))fail(400,'Anfrage ungültig.');
+    if(kind==='prepare'&&(!printId(v.file)||!printId(v.printer)))fail(400,'Drucker oder Datei ungültig.');
+    if(kind==='prepare'){
+     const row=await one(db,'SELECT files,files_at FROM print_relay WHERE user_id=?',user.id);
+     if(!row?.files||row.files_at<now()-3600000||!JSON.parse(row.files).some(f=>f.id===v.file))fail(409,'Dateiliste zuerst am Handy aktualisieren.');
+    }
+    const request={id:random('print_'),kind,file:kind==='prepare'?v.file:'',printer:kind==='prepare'?v.printer:'',createdAt:now()};
+    await exec(db,'UPDATE print_relay SET request=?,request_id=?,request_at=? WHERE user_id=?',JSON.stringify(request),request.id,request.createdAt,user.id);
+   }else{
+    const id=identifier(v.id);const r=await exec(db,'UPDATE print_relay SET request=NULL,request_id=NULL,request_at=NULL WHERE user_id=? AND request_id=? AND request_at>=?',user.id,id,now()-120000);
+    return json({claimed:!!changed(r)});
+   }
+  }
+  const row=await one(db,'SELECT files,files_at,request,request_at FROM print_relay WHERE user_id=?',user.id);
+  return json({files:row?.files&&row.files_at>=now()-3600000?JSON.parse(row.files):[],filesAt:row?.files_at||0,request:row?.request&&row.request_at>=now()-120000?JSON.parse(row.request):null});
+ }
+ try{return await run()}catch(e){if(!/no such table.*print_relay/i.test(String(e?.message)))throw e;await exec(db,'CREATE TABLE IF NOT EXISTS print_relay (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, files TEXT, files_at INTEGER, request TEXT, request_id TEXT, request_at INTEGER)');return run();}
+}
+
+async function accountInventory(req,db,user){
+ if(!['GET','PUT'].includes(req.method))fail(405,'Methode nicht erlaubt.');
+ const incoming=req.method==='PUT'?await body(req,400000):null;
+ if(incoming&&(!Number.isSafeInteger(incoming.revision)||incoming.revision<0))fail(400,'Revision fehlt.');
+ const data=incoming?cleanInventory(incoming.data):null;
+ async function run(){
+  const old=await one(db,'SELECT data,revision,updated_at FROM account_inventory WHERE user_id=?',user.id);
+  if(!incoming)return json({inventory:old?JSON.parse(old.data):null,revision:old?.revision||0,updatedAt:old?.updated_at||0});
+  if((old?.revision||0)!==incoming.revision)fail(409,'Inventar wurde inzwischen geändert.');
+  if(old){const previous=JSON.parse(old.data);if((previous.spools.length&&!data.spools.length)||(previous.printers.length&&!data.printers.length))fail(409,'Leeres Inventar überschreibt keine vorhandene Sicherung.');}
+  const raw=JSON.stringify(data),t=now();
+  if(encoder.encode(raw).length>380000)fail(413,'Inventar zu groß.');
+  const result=old?await exec(db,'UPDATE account_inventory SET data=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=?',raw,t,user.id,incoming.revision):await exec(db,'INSERT OR IGNORE INTO account_inventory(user_id,data,revision,updated_at) VALUES(?,?,1,?)',user.id,raw,t);
+  if(!changed(result))fail(409,'Inventar wurde inzwischen geändert.');
+  return json({inventory:data,revision:incoming.revision+1,updatedAt:t});
+ }
+ try{return await run()}catch(e){if(!/no such table.*account_inventory/i.test(String(e?.message)))throw e;await exec(db,'CREATE TABLE IF NOT EXISTS account_inventory (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL)');return run();}
+}
+
+async function liveScan(req,db,user){
+ if(!['GET','POST'].includes(req.method))fail(405,'Methode nicht erlaubt.');
+ let scan=null;
+ if(req.method==='POST'){
+  const v=await body(req),code=text(v.code,2000,'Scan-Code'),device=identifier(v.device);
+  const serial=typeof v.serial==='string'&&v.serial.length<=200?v.serial:'';
+  let spool=null;
+  if(v.spool&&typeof v.spool==='object'&&!Array.isArray(v.spool)){
+   spool={};
+   for(const k of ['id','brand','name','material','location'])if(typeof v.spool[k]==='string')spool[k]=v.spool[k].slice(0,200);
+   for(const k of ['remain','total'])if(typeof v.spool[k]==='number'&&Number.isFinite(v.spool[k])&&v.spool[k]>=0)spool[k]=v.spool[k];
+  }
+  scan={id:random('scan_'),device,code,serial,spool,createdAt:now()};
+ }
+ async function run(){
+  if(scan){
+   await exec(db,'INSERT INTO live_scans(user_id,payload,created_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET payload=excluded.payload,created_at=excluded.created_at',user.id,JSON.stringify(scan),scan.createdAt);
+   return json({scan},201);
+  }
+  const row=await one(db,'SELECT payload FROM live_scans WHERE user_id=? AND created_at>=?',user.id,now()-300000);
+  return json({scan:row?JSON.parse(row.payload):null});
+ }
+ try{return await run()}catch(e){
+  if(!/no such table.*live_scans/i.test(String(e?.message)))throw e;
+  await exec(db,'CREATE TABLE IF NOT EXISTS live_scans (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, payload TEXT NOT NULL, created_at INTEGER NOT NULL)');return run();
+ }
+}
+
 async function handle(req,env){
  const url=new URL(req.url),p=url.pathname.split('/').filter(Boolean),method=req.method,db=env.DB;
  if(method==='GET'&&url.pathname==='/')return setupPage();
@@ -257,7 +348,7 @@ async function handle(req,env){
  if(!db)fail(503,'D1-Datenbank nicht verbunden.');
  if(method==='GET'&&url.pathname==='/v1/health'){
    let initialized=false;try{initialized=!!await one(db,'SELECT id FROM setup WHERE id=1');}catch{}
-   return json({service:'layermesh-cloud',api:2,initialized,passwordLogin:true});
+   return json({service:'layermesh-cloud',api:2,initialized,passwordLogin:true,accountInventory:true,liveScan:true,printRelay:true});
  }
  if(method==='POST'&&url.pathname==='/v1/setup')return setup(req,env);
  // Do not run costly DDL on normal public requests.
@@ -281,6 +372,9 @@ async function handle(req,env){
    if(!changed(results[1]))fail(409,'Schlüssel wurde inzwischen geändert.');
    return json({loginKey:next,...await issue(db,user)});
  }
+ if(url.pathname==='/v1/my/print-relay')return printRelay(req,db,user);
+ if(url.pathname==='/v1/my/inventory')return accountInventory(req,db,user);
+ if(url.pathname==='/v1/my/live-scan')return liveScan(req,db,user);
  if(p[1]==='farms')return farmRoute(req,db,user,url,p);
  if(p[1]==='my'&&p[2]==='tickets')return ticketRoute(req,db,{...user,admin:0},[p[0],...p.slice(2)]);
  if(p[1]==='admin'){

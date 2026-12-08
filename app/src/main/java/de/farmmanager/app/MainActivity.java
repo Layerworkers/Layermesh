@@ -332,7 +332,7 @@ public class MainActivity extends Activity {
  
  final java.util.concurrent.ExecutorService meshExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
  void meshRequest(String requestId,String action,String payload){
-  if(requestId==null||!requestId.matches("[0-9]{1,12}")||payload==null||payload.length()>32000)return;
+  if(requestId==null||!requestId.matches("[0-9]{1,12}")||payload==null||payload.length()>("writeInventory".equals(action)?400000:32000))return;
   meshExecutor.execute(()->{
    JSONObject result=new JSONObject();try{
     JSONObject input=new JSONObject(payload);String path="",method="GET";JSONObject data=null;
@@ -355,6 +355,12 @@ public class MainActivity extends Activity {
      case "me":path="me";break;
      case "logout":path="logout";method="POST";break;
      case "farms":path="farms";break;
+     case "inventory":path="my/inventory";break;
+     case "printRelay":path="my/print-relay";break;
+     case "writePrintRelay":path="my/print-relay";method="POST";data=input;break;
+     case "writeInventory":path="my/inventory";method="PUT";data=input;break;
+     case "liveScan":path="my/live-scan";break;
+     case "sendScan":path="my/live-scan";method="POST";data=input;break;
      case "createFarm":path="farms";method="POST";data=input;break;
      case "invite":path="farms/"+meshId(input.getString("farm"))+"/invites";method="POST";data=new JSONObject().put("role","member");break;
      case "tutorials":path="tutorials";token=null;break;
@@ -423,6 +429,8 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void checkUpdates(){runOnUiThread(MainActivity.this::checkUpdates);}
 
  @JavascriptInterface public void ready(){runOnUiThread(()->{if(pageReady)return;pageReady=true;enableNfc(false);restoreSession(false);});}
+ @JavascriptInterface public String getInventoryOwner(){return getSharedPreferences("farm_data",MODE_PRIVATE).getString("inventory_owner","");}
+ @JavascriptInterface public boolean setInventoryOwner(String owner){if(owner==null||!owner.matches("[A-Za-z0-9_-]{1,96}"))return false;SharedPreferences p=getSharedPreferences("farm_data",MODE_PRIVATE);String old=p.getString("inventory_owner","");return (old.isEmpty()||old.equals(owner))&&p.edit().putString("inventory_owner",owner).commit();}
  @JavascriptInterface public String getLocalData(){try{return getSharedPreferences("farm_data",MODE_PRIVATE).getString("state","");}catch(Exception e){return "";}}
  @JavascriptInterface public boolean saveLocalData(String data){return persistState(data);}
  @JavascriptInterface public boolean preserveRecovery(String data){return preserveState(data);}
