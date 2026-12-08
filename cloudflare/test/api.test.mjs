@@ -242,3 +242,19 @@ test('owner explicitly imports saved inventory to a farm without replacing edits
  assert.equal((await r(farm+'/import-inventory','POST',{confirm:true,kinds:['spools']},a.session)).inserted,0);
  assert.equal((await r(roll,'GET',undefined,a.session)).deleted,true);
 });
+
+test('browser script starts with login even when the API never responds; QR decoder is local',async()=>{
+ const env=environment(),origin='https://test.example';
+ const script=await worker.fetch(new Request(origin+'/app/client.js?v=2'),env);
+ assert.equal(script.status,200);
+ const source=await script.text();assert.match(source,/login\(\);/);assert.match(source,/getUserMedia/);assert.match(source,/NDEFReader/);
+ const vm=await import('node:vm');
+ const element=()=>({children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x},classList:{add(){},toggle(){},contains(){return false}},style:{},setAttribute(){},addEventListener(){}});
+ const elements=Object.fromEntries(['nav','crumb','content','theme','notice'].map(k=>[k,element()]));
+ const window={addEventListener(){}};
+ vm.runInNewContext(source,{window,document:{getElementById:k=>elements[k],createElement:element,body:element()},crypto,AbortController,Uint8Array,localStorage:{getItem(){return null}},setTimeout:()=>1,clearTimeout(){},clearInterval(){},fetch:()=>new Promise(()=>{})});
+ assert.ok(elements.content.children.length>0);
+ assert.equal(elements.crumb.textContent,'Anmeldung');
+ const qr=await worker.fetch(new Request(origin+'/app/qr.js?v=2'),env);assert.equal(qr.status,200);
+ const qrContext={};vm.runInNewContext(await qr.text(),qrContext);assert.equal(typeof qrContext.jsQR,'function');
+});
