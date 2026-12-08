@@ -258,6 +258,38 @@ function cleanInventory(value){
  });}
  return {spools:list(value.spools,['id','brand','name','material','color','total','remain','price','location','tag','sku','tare','lastWeighed'],'spool'),printers:list(value.printers,['name','brand','type','protocol','cloudId','localId','slots','ace','provider','status'],'printer'),next:Number.isSafeInteger(value.next)&&value.next>0?value.next:1};
 }
+async function printRelay(req,db,user){
+ if(!['GET','POST'].includes(req.method))fail(405,'Methode nicht erlaubt.');
+ const v=req.method==='POST'?await body(req):null;
+ if(v&&!['publish','request','ack'].includes(v.action))fail(400,'Aktion ungültig.');
+ const printId=x=>typeof x==='string'&&/^[1-9][0-9]{0,18}$/.test(x);
+ async function run(){
+  if(v){
+   await exec(db,'INSERT OR IGNORE INTO print_relay(user_id) VALUES(?)',user.id);
+   if(v.action==='publish'){
+    if(!Array.isArray(v.files)||v.files.length>100)fail(400,'Dateiliste ungültig.');
+    const files=v.files.map(f=>{if(!f||!printId(f.id))fail(400,'Datei-ID ungültig.');return {id:f.id,name:text(f.name||'Druckdatei',240,'Dateiname')};});
+    await exec(db,'UPDATE print_relay SET files=?,files_at=? WHERE user_id=?',JSON.stringify(files),now(),user.id);
+   }else if(v.action==='request'){
+    const kind=v.kind;if(!['refresh','prepare'].includes(kind))fail(400,'Anfrage ungültig.');
+    if(kind==='prepare'&&(!printId(v.file)||!printId(v.printer)))fail(400,'Drucker oder Datei ungültig.');
+    if(kind==='prepare'){
+     const row=await one(db,'SELECT files,files_at FROM print_relay WHERE user_id=?',user.id);
+     if(!row?.files||row.files_at<now()-3600000||!JSON.parse(row.files).some(f=>f.id===v.file))fail(409,'Dateiliste zuerst am Handy aktualisieren.');
+    }
+    const request={id:random('print_'),kind,file:kind==='prepare'?v.file:'',printer:kind==='prepare'?v.printer:'',createdAt:now()};
+    await exec(db,'UPDATE print_relay SET request=?,request_id=?,request_at=? WHERE user_id=?',JSON.stringify(request),request.id,request.createdAt,user.id);
+   }else{
+    const id=identifier(v.id);const r=await exec(db,'UPDATE print_relay SET request=NULL,request_id=NULL,request_at=NULL WHERE user_id=? AND request_id=? AND request_at>=?',user.id,id,now()-120000);
+    return json({claimed:!!changed(r)});
+   }
+  }
+  const row=await one(db,'SELECT files,files_at,request,request_at FROM print_relay WHERE user_id=?',user.id);
+  return json({files:row?.files&&row.files_at>=now()-3600000?JSON.parse(row.files):[],filesAt:row?.files_at||0,request:row?.request&&row.request_at>=now()-120000?JSON.parse(row.request):null});
+ }
+ try{return await run()}catch(e){if(!/no such table.*print_relay/i.test(String(e?.message)))throw e;await exec(db,'CREATE TABLE IF NOT EXISTS print_relay (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, files TEXT, files_at INTEGER, request TEXT, request_id TEXT, request_at INTEGER)');return run();}
+}
+
 async function accountInventory(req,db,user){
  if(!['GET','PUT'].includes(req.method))fail(405,'Methode nicht erlaubt.');
  const incoming=req.method==='PUT'?await body(req,400000):null;
@@ -316,7 +348,7 @@ async function handle(req,env){
  if(!db)fail(503,'D1-Datenbank nicht verbunden.');
  if(method==='GET'&&url.pathname==='/v1/health'){
    let initialized=false;try{initialized=!!await one(db,'SELECT id FROM setup WHERE id=1');}catch{}
-   return json({service:'layermesh-cloud',api:2,initialized,passwordLogin:true,accountInventory:true,liveScan:true});
+   return json({service:'layermesh-cloud',api:2,initialized,passwordLogin:true,accountInventory:true,liveScan:true,printRelay:true});
  }
  if(method==='POST'&&url.pathname==='/v1/setup')return setup(req,env);
  // Do not run costly DDL on normal public requests.
@@ -340,6 +372,7 @@ async function handle(req,env){
    if(!changed(results[1]))fail(409,'Schlüssel wurde inzwischen geändert.');
    return json({loginKey:next,...await issue(db,user)});
  }
+ if(url.pathname==='/v1/my/print-relay')return printRelay(req,db,user);
  if(url.pathname==='/v1/my/inventory')return accountInventory(req,db,user);
  if(url.pathname==='/v1/my/live-scan')return liveScan(req,db,user);
  if(p[1]==='farms')return farmRoute(req,db,user,url,p);
