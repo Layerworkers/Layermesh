@@ -286,6 +286,27 @@ function cleanInventory(value){
  });}
  return {spools:list(value.spools,['id','brand','name','material','color','total','remain','price','location','tag','sku','tare','lastWeighed'],'spool'),printers:list(value.printers,['name','brand','type','protocol','cloudId','localId','slots','ace','provider','status'],'printer'),next:Number.isSafeInteger(value.next)&&value.next>0?value.next:1};
 }
+async function printerLive(req,db,user){
+ if(!['GET','POST'].includes(req.method))fail(405,'Methode nicht erlaubt.');
+ const incoming=req.method==='POST'?await body(req):null;
+ if(incoming&&(!Array.isArray(incoming.rows)||incoming.rows.length>100))fail(400,'Druckerstatus ungültig.');
+ async function run(){
+  if(incoming){
+   const rows=incoming.rows.map(r=>{
+    if(!r||typeof r.id!=='string'||!/^[1-9][0-9]{0,18}$/.test(r.id))fail(400,'Drucker-ID ungültig.');
+    const o={id:r.id,name:text(r.name||'Drucker',200,'Name'),model:typeof r.model==='string'?r.model.slice(0,200):''};
+    for(const k of ['online','busy','progress','nozzle','bed','remainingMinutes'])if(typeof r[k]==='number'&&Number.isFinite(r[k])&&Math.abs(r[k])<100000)o[k]=r[k];
+    if(typeof r.project==='string'&&/^[1-9][0-9]{0,18}$/.test(r.project))o.project=r.project;
+    if(typeof r.jobName==='string')o.jobName=r.jobName.slice(0,240);
+    return o;
+   });
+   await exec(db,'INSERT INTO printer_live(user_id,data,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at',user.id,JSON.stringify(rows),now());
+  }
+  const row=await one(db,'SELECT data,updated_at FROM printer_live WHERE user_id=?',user.id);
+  return json({rows:row&&row.updated_at>=now()-90000?JSON.parse(row.data):[],updatedAt:row?.updated_at||0});
+ }
+ try{return await run()}catch(e){if(!/no such table.*printer_live/i.test(String(e?.message)))throw e;await exec(db,'CREATE TABLE IF NOT EXISTS printer_live (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, updated_at INTEGER NOT NULL)');return run();}
+}
 async function printRelay(req,db,user){
  if(!['GET','POST'].includes(req.method))fail(405,'Methode nicht erlaubt.');
  const v=req.method==='POST'?await body(req):null;
@@ -299,13 +320,20 @@ async function printRelay(req,db,user){
     const files=v.files.map(f=>{if(!f||!printId(f.id))fail(400,'Datei-ID ungültig.');return {id:f.id,name:text(f.name||'Druckdatei',240,'Dateiname')};});
     await exec(db,'UPDATE print_relay SET files=?,files_at=? WHERE user_id=?',JSON.stringify(files),now(),user.id);
    }else if(v.action==='request'){
-    const kind=v.kind;if(!['refresh','prepare'].includes(kind))fail(400,'Anfrage ungültig.');
+    const kind=v.kind;if(!['refresh','prepare','control'].includes(kind))fail(400,'Anfrage ungültig.');
     if(kind==='prepare'&&(!printId(v.file)||!printId(v.printer)))fail(400,'Drucker oder Datei ungültig.');
     if(kind==='prepare'){
      const row=await one(db,'SELECT files,files_at FROM print_relay WHERE user_id=?',user.id);
      if(!row?.files||row.files_at<now()-3600000||!JSON.parse(row.files).some(f=>f.id===v.file))fail(409,'Dateiliste zuerst am Handy aktualisieren.');
     }
-    const request={id:random('print_'),kind,file:kind==='prepare'?v.file:'',printer:kind==='prepare'?v.printer:'',createdAt:now()};
+    if(kind==='control'){
+     if(!printId(v.printer)||!printId(v.project)||!['pause','resume','stop','fan','speed','light'].includes(v.command))fail(400,'Steuerung ungültig.');
+     const live=await one(db,'SELECT data,updated_at FROM printer_live WHERE user_id=?',user.id).catch(e=>{if(/no such table.*printer_live/i.test(String(e?.message)))return null;throw e;});
+     const p=live&&live.updated_at>=now()-90000?JSON.parse(live.data).find(p=>p.id===v.printer):null;
+     if(!p||p.online!==1||p.project!==v.project||![2,3].includes(p.busy))fail(409,'Kein aktueller Druckauftrag.');
+     if(v.command==='pause'&&p.busy!==2||v.command==='resume'&&p.busy!==3||['fan','speed'].includes(v.command)&&p.busy!==2)fail(409,'Druckstatus passt nicht zur Aktion.');
+    }
+    const request={id:random('print_'),kind,file:kind==='prepare'?v.file:'',printer:kind==='prepare'||kind==='control'?v.printer:'',project:kind==='control'?v.project:'',command:kind==='control'?v.command:'',createdAt:now()};
     await exec(db,'UPDATE print_relay SET request=?,request_id=?,request_at=? WHERE user_id=?',JSON.stringify(request),request.id,request.createdAt,user.id);
    }else{
     const id=identifier(v.id);const r=await exec(db,'UPDATE print_relay SET request=NULL,request_id=NULL,request_at=NULL WHERE user_id=? AND request_id=? AND request_at>=?',user.id,id,now()-120000);
@@ -420,6 +448,7 @@ async function handle(req,env){
    if(!changed(results[1]))fail(409,'Schlüssel wurde inzwischen geändert.');
    return json({loginKey:next,...await issue(db,user)});
  }
+ if(url.pathname==='/v1/my/printer-live')return printerLive(req,db,user);
  if(url.pathname==='/v1/my/print-relay')return printRelay(req,db,user);
  if(url.pathname==='/v1/my/vendor-vault')return vendorVault(req,db,user);
  if(url.pathname==='/v1/my/inventory')return accountInventory(req,db,user);
