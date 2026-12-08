@@ -41,8 +41,12 @@ sealed class MeshApi : IDisposable {
 }
 sealed class MeshWindow : Form {
  readonly MeshApi api=new();
- readonly Color bg=Color.FromArgb(17,29,28), panel=Color.FromArgb(28,47,45), accent=Color.FromArgb(37,130,103);
+ readonly Color bg=Color.FromArgb(17,23,31), panel=Color.FromArgb(27,36,47), accent=Color.FromArgb(34,139,112), muted=Color.FromArgb(158,174,189);
  readonly FlowLayoutPanel root=new(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(24)};
+ readonly FlowLayoutPanel sidebar=new(){Dock=DockStyle.Left,Width=218,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(12,20,12,12),Visible=false};
+ readonly FlowLayoutPanel content=new(){FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true};
+ readonly Dictionary<string,Button> navButtons=new();
+ JsonObject? inventory; string screen="dashboard"; string inventoryNotice="Noch nicht geladen";
  readonly Label status=new(){AutoSize=true,MaximumSize=new Size(850,0)};
  readonly ComboBox farmBox=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=320},kindBox=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=240};
  readonly DataGridView grid=new(){ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,Width=850,Height=390,RowHeadersVisible=false};
@@ -61,20 +65,38 @@ sealed class MeshWindow : Form {
  ["projects"]=["name","desc","status"],["maintenance"]=["name","printer","date","note","status","task","due"],["settings"]=["electric","power"]};
  static readonly Dictionary<string,string> labels=new(){{"brand","Hersteller"},{"name","Name"},{"material","Material"},{"color","Farbe (#RRGGBB)"},{"total","Gewicht (g)"},{"remain","Rest (g)"},{"price","Preis (€)"},{"location","Lagerort"},{"tag","NFC-Tag"},{"sku","Artikelnummer"},{"type","Modell"},{"protocol","Verbindung"},{"status","Status"},{"date","Datum"},{"printer","Drucker"},{"grams","Gramm"},{"hours","Stunden"},{"note","Notiz"},{"project","Projekt"},{"desc","Beschreibung"},{"task","Aufgabe"},{"due","Fällig"},{"electric","Strompreis"},{"power","Leistung"},{"localCode","Lokale Rollen-ID"},{"tare","Leergewicht (g)"},{"lastWeighed","Zuletzt gewogen"}};
  static readonly HashSet<string> numeric=["total","remain","price","grams","hours","electric","power","tare"];
- public MeshWindow(){Text="Layer Mesh";Size=new Size(970,780);MinimumSize=new Size(920,680);BackColor=bg;ForeColor=Color.White;Font=new Font("Segoe UI",11);Controls.Add(root);liveTimer.Tick+=async(_,_)=>await PollScan();ShowLogin();FormClosed+=(_,_)=>{liveTimer.Stop();liveTimer.Dispose();api.Dispose();};}
+ public MeshWindow(){Text="Layer Mesh";Size=new Size(1250,850);MinimumSize=new Size(970,680);BackColor=bg;ForeColor=Color.White;Font=new Font("Segoe UI",11);Controls.Add(root);Controls.Add(sidebar);sidebar.BackColor=panel;root.Resize+=(_,_)=>ResizeContent();liveTimer.Tick+=async(_,_)=>await PollScan();ShowLogin();FormClosed+=(_,_)=>{liveTimer.Stop();liveTimer.Dispose();api.Dispose();};}
  static string S(JsonNode? n)=>n is JsonValue v&&v.TryGetValue<string>(out var s)?s:n?.ToJsonString()??"";
  static string Get(JsonObject? o,string k)=>S(o?[k]);
  static IEnumerable<JsonObject> Rows(JsonNode? n)=>n is JsonArray a?a.OfType<JsonObject>():Enumerable.Empty<JsonObject>();
  static string Id(JsonObject o)=>Uri.EscapeDataString(Get(o,"id"));
  Label TextLabel(string t,int size=11)=>new(){Text=t,AutoSize=true,Font=new Font("Segoe UI",size,size>14?FontStyle.Bold:FontStyle.Regular),MaximumSize=new Size(850,0),Margin=new Padding(3,8,3,5)};
- Button Btn(string t,Func<Task> action){var b=new Button{Text=t,AutoSize=true,MinimumSize=new Size(110,38),FlatStyle=FlatStyle.Flat,BackColor=accent,ForeColor=Color.White};b.Click+=async(_,_)=>await Run(action);return b;}
- FlowLayoutPanel Line(params Control[] controls){var l=new FlowLayoutPanel{AutoSize=true,WrapContents=true,MaximumSize=new Size(870,0)};l.Controls.AddRange(controls);return l;}
+ Button Btn(string t,Func<Task> action){var b=new Button{Text=t,AutoSize=true,MinimumSize=new Size(110,38),FlatStyle=FlatStyle.Flat,BackColor=accent,ForeColor=Color.White,Cursor=Cursors.Hand};b.FlatAppearance.BorderSize=0;b.Click+=async(_,_)=>await Run(action);return b;}
+ FlowLayoutPanel Line(params Control[] controls){var l=new FlowLayoutPanel{AutoSize=true,WrapContents=true,MaximumSize=new Size(1100,0)};l.Controls.AddRange(controls);return l;}
  TextBox Field(bool secret=false)=>new(){Width=350,UseSystemPasswordChar=secret,BackColor=panel,ForeColor=Color.White,BorderStyle=BorderStyle.FixedSingle};
- void Reset(){root.SuspendLayout();root.Controls.Clear();root.Controls.Add(TextLabel("Layer Mesh",27));root.Controls.Add(TextLabel("Deine Druckfarm. Ein Netzwerk."));status.Text="";root.Controls.Add(status);root.ResumeLayout();}
+ void Reset(){root.SuspendLayout();root.Controls.Clear();root.Controls.Add(TextLabel("Layer Mesh",27));var caption=TextLabel("PRINT & MATERIAL");caption.ForeColor=muted;root.Controls.Add(caption);status.Text="";status.ForeColor=muted;root.Controls.Add(status);root.ResumeLayout();}
+ void ResizeContent(){int width=Math.Max(650,root.ClientSize.Width-64);content.Width=width;grid.Width=width;grid.Height=Math.Max(280,root.ClientSize.Height-340);}
+ void StyleGrid(DataGridView g){g.BackgroundColor=panel;g.ForeColor=Color.White;g.BorderStyle=BorderStyle.None;g.GridColor=Color.FromArgb(49,62,76);g.EnableHeadersVisualStyles=false;g.ColumnHeadersDefaultCellStyle.BackColor=Color.FromArgb(38,49,62);g.ColumnHeadersDefaultCellStyle.ForeColor=Color.White;g.ColumnHeadersHeight=42;g.RowTemplate.Height=42;g.DefaultCellStyle.BackColor=panel;g.DefaultCellStyle.ForeColor=Color.White;g.DefaultCellStyle.SelectionBackColor=accent;g.DefaultCellStyle.SelectionForeColor=Color.White;g.AlternatingRowsDefaultCellStyle.BackColor=Color.FromArgb(31,42,54);g.CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal;g.AutoSizeRowsMode=DataGridViewAutoSizeRowsMode.AllCells;}
+ void Nav(string key,string label){var b=new Button{Text=label,Width=190,Height=42,TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(12,0,0,0),FlatStyle=FlatStyle.Flat,BackColor=panel,ForeColor=Color.White,Cursor=Cursors.Hand,Margin=new Padding(0,2,0,2)};b.FlatAppearance.BorderSize=0;b.Click+=async(_,_)=>await Run(()=>Navigate(key));navButtons[key]=b;sidebar.Controls.Add(b);}
+ void SetupSidebar(){sidebar.Controls.Clear();navButtons.Clear();sidebar.Controls.Add(TextLabel("LAYER MESH",17));sidebar.Controls.Add(TextLabel("WORKSPACE"));Nav("dashboard","Übersicht");Nav("printers","Drucker");Nav("spools","Filamentlager");Nav("scanner","Scanner");sidebar.Controls.Add(TextLabel("PRODUKTION"));Nav("jobs","Druckhistorie");Nav("projects","Projekte");Nav("maintenance","Wartung");Nav("settings","Druckkosten");sidebar.Controls.Add(TextLabel("SYSTEM"));Nav("shared","Gemeinsame Farm");Nav("account","Konto & Updates");sidebar.Visible=true;}
+ Control Metric(string title,string number,string detail){var p=new FlowLayoutPanel{Width=205,Height=116,FlowDirection=FlowDirection.TopDown,WrapContents=false,BackColor=panel,Padding=new Padding(14),Margin=new Padding(0,0,12,12)};var a=TextLabel(title);a.ForeColor=muted;p.Controls.Add(a);p.Controls.Add(TextLabel(number,24));p.Controls.Add(TextLabel(detail,9));return p;}
+ async Task RefreshInventory(){try{var j=await api.Call("my/inventory");inventory=j["inventory"] as JsonObject;inventoryNotice=inventory==null?"Noch keine Handy-Sicherung. Öffne Layer Mesh 1.0.12 am Handy.":"Kontobestand geladen";}catch(Exception e){inventoryNotice="Kontobestand nicht erreichbar: "+e.Message;}}
+ IEnumerable<JsonObject> InventoryRows(string key)=>Rows(inventory?[key]);
+ async Task Navigate(string key){screen=key;foreach(var (k,b) in navButtons)b.BackColor=k==key?accent:panel;content.SuspendLayout();content.Controls.Clear();try{
+  if(key is "dashboard" or "printers" or "spools"){await RefreshInventory();var sp=InventoryRows("spools").ToList();var pr=InventoryRows("printers").ToList();
+   content.Controls.Add(TextLabel(key=="dashboard"?"Deine Druckfarm":key=="printers"?"Drucker":"Filamentlager",25));content.Controls.Add(TextLabel(inventoryNotice));content.Controls.Add(Btn("Aktualisieren",()=>Navigate(key)));
+   if(key=="dashboard"){content.Controls.Add(Line(Metric("Drucker",pr.Count.ToString(),"Im Kontobestand"),Metric("Filamentrollen",sp.Count.ToString(),"Im Kontobestand"),Metric("Material",sp.Sum(x=>double.TryParse(Get(x,"remain"),NumberStyles.Float,CultureInfo.InvariantCulture,out var g)?g:0).ToString("N0")+" g","Verbleibend")));content.Controls.Add(TextLabel("Druckerübersicht",17));}
+   if(key is "printers" or "dashboard"){foreach(var p in pr){var box=new FlowLayoutPanel{Width=Math.Max(550,root.ClientSize.Width-80),Height=92,BackColor=panel,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12),Margin=new Padding(0,4,0,8)};box.Controls.Add(TextLabel(Get(p,"name"),17));box.Controls.Add(TextLabel(Get(p,"type")+"  ·  "+(Get(p,"cloudId")!=""?"Anycubic-Kontodrucker":"Lokal / manuell")+"  ·  Live-Steuerung derzeit am Handy"));content.Controls.Add(box);}if(pr.Count==0)content.Controls.Add(TextLabel("Keine Drucker im Kontobestand."));}
+   if(key=="spools"){var table=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,Width=Math.Max(650,root.ClientSize.Width-64),Height=470};StyleGrid(table);foreach(var label in new[]{"Rollen-ID","Hersteller","Farbe","Material","Rest (g)","Lagerort"})table.Columns.Add(label,label);foreach(var s in sp)table.Rows.Add(Get(s,"id"),Get(s,"brand"),Get(s,"name"),Get(s,"material"),Get(s,"remain"),Get(s,"location"));content.Controls.Add(table);content.Controls.Add(TextLabel("Handy-Bestand (gesicherte Kopie). Bearbeitung am Handy; gemeinsame Farm separat."));}
+  }else if(key=="scanner"){content.Controls.Add(TextLabel("Filament scannen",25));content.Controls.Add(TextLabel("NFC- und QR-Scans vom Handy erscheinen oben. USB-Scanner oder Rollen-ID hier eingeben."));var scan=Field();scan.PlaceholderText="RFID / NFC / QR-Code";scan.KeyDown+=async(_,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;var code=scan.Text;scan.Clear();await Run(()=>FindSpool(code));}};content.Controls.Add(Line(scan,Btn("Scannen",()=>FindSpool(scan.Text))));}
+  else if(key=="account"){content.Controls.Add(TextLabel("Konto & Einstellungen",25));content.Controls.Add(TextLabel(Get(user,"name"),18));content.Controls.Add(Line(Btn("Abmelden",async()=>{try{await api.Logout();}finally{ShowLogin();}}),Btn("Updates",()=>{Open("https://github.com/Layerworkers/Layermesh/releases");return Task.CompletedTask;})));if(user?["admin"]?.GetValue<bool>()==true)content.Controls.Add(Btn("Administration",()=>{Open("https://layermesh-cloud.mio-raphael.workers.dev/admin");return Task.CompletedTask;}));}
+  else{content.Controls.Add(TextLabel(key=="shared"?"Gemeinsame Farm":kinds.First(x=>x.Key==key).Label,25));if(key!="shared"){kind=key;kindBox.SelectedIndex=Array.FindIndex(kinds,x=>x.Key==key);}content.Controls.Add(Line(TextLabel("Farm"),farmBox,TextLabel("Bereich"),kindBox));content.Controls.Add(Line(Btn("Aktualisieren",LoadRecords),Btn("Neu",()=>Edit(null)),Btn("Bearbeiten",()=>Edit(Selected())),Btn("Löschen",Delete),Btn("Neue Farm",async()=>{var n=Ask("Farm erstellen","Name");if(n==null)return;await api.Call("farms",HttpMethod.Post,new(){["name"]=n});await LoadFarms();}),Btn("Einladen",async()=>{if(Farm==null||Get(Farm,"role")!="owner")throw new Exception("Nur Eigentümer können einladen.");var j=await api.Call("farms/"+Id(Farm)+"/invites",HttpMethod.Post,new(){["role"]="member"});MessageBox.Show(this,Get(j,"invite"),"Einladung (7 Tage)");})));content.Controls.Add(grid);if(kind=="spools")content.Controls.Add(Btn("Wiegen",()=>Weigh(Selected())));await LoadRecords();}
+ }finally{content.ResumeLayout();ResizeContent();}}
+
  async Task Run(Func<Task> action){if(busy)return;busy=true;try{status.Text="Verbindung …";await action();status.Text="Bereit";}catch(Exception e){status.Text=e.Message;}finally{busy=false;}}
  void Open(string url)=>Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
  void ShowLogin(bool reg=false){
-  liveTimer.Stop();liveSeen="";liveResult.Text="";user=null;farms.Clear();records.Clear();grid.Rows.Clear();Reset();root.Controls.Add(TextLabel(reg?"Konto erstellen":"Anmelden",19));
+  liveTimer.Stop();sidebar.Visible=false;inventory=null;liveSeen="";liveResult.Text="";user=null;farms.Clear();records.Clear();grid.Rows.Clear();Reset();root.Controls.Add(TextLabel(reg?"Konto erstellen":"Anmelden",19));
   var username=Field();var password=Field(true);var name=Field();var invite=Field(true);var repeat=Field(true);
   if(reg){root.Controls.Add(TextLabel("Anzeigename"));root.Controls.Add(name);}
   root.Controls.Add(TextLabel("Benutzername"));root.Controls.Add(username);root.Controls.Add(TextLabel("Passwort"));root.Controls.Add(password);
@@ -83,29 +105,16 @@ sealed class MeshWindow : Form {
    string pwd=password.Text;password.Clear();repeat.Clear();user=await api.Login(username.Text.Trim(),pwd,reg?name.Text.Trim():null,invite.Text.Trim());await Dashboard();
   }));
   root.Controls.Add(Btn(reg?"Anmelden":"Registrieren",()=>{ShowLogin(!reg);return Task.CompletedTask;}));
-  root.Controls.Add(Btn("Bestehendes Konto wiederherstellen",()=>{Open("https://layermesh-cloud.mio-raphael.workers.dev/recover");return Task.CompletedTask;}));
   root.Controls.Add(Btn("Updates",()=>{Open("https://github.com/Layerworkers/LayerMesh/releases");return Task.CompletedTask;}));
  }
  JsonObject? Farm=>farmBox.SelectedIndex>=0&&farmBox.SelectedIndex<farms.Count?farms[farmBox.SelectedIndex]:null;
  bool CanWrite=>Get(Farm,"role") is "owner" or "member";
  string Base=>Farm!=null?"farms/"+Id(Farm)+"/records/"+kind:throw new Exception("Farm auswählen.");
  async Task Dashboard(){
-  Reset();root.Controls.Add(TextLabel("Konto: "+Get(user,"name"),18));root.Controls.Add(TextLabel("Gemeinsame Farmdaten · Änderungen werden online gespeichert."));
-  var top=Line(Btn("Abmelden",async()=>{try{await api.Logout();}finally{ShowLogin();}}),Btn("Neue Farm",async()=>{var n=Ask("Farm erstellen","Name");if(n==null)return;await api.Call("farms",HttpMethod.Post,new(){["name"]=n});await LoadFarms();}),Btn("Einladen",async()=>{if(Farm==null||Get(Farm,"role")!="owner")throw new Exception("Nur Farm-Eigentümer können einladen.");var j=await api.Call("farms/"+Id(Farm)+"/invites",HttpMethod.Post,new(){["role"]="member"});MessageBox.Show(this,Get(j,"invite"),"Einladung (7 Tage)");}),Btn("Updates",()=>{Open("https://github.com/Layerworkers/LayerMesh/releases");return Task.CompletedTask;}));
-  if(user?["admin"]?.GetValue<bool>()==true)top.Controls.Add(Btn("Administration",async()=>{var a=await api.Call("admin/dashboard");MessageBox.Show(this,S(a["counts"]),"Serverstatus");Open("https://layermesh-cloud.mio-raphael.workers.dev/admin");}));
-  root.Controls.Add(top);
-  liveResult.Text="Noch kein Scan";liveStatus.Text="Live-Scan: wartet auf Verbindung";root.Controls.Add(liveResult);root.Controls.Add(liveStatus);
+  Reset();SetupSidebar();root.Controls.Add(TextLabel("Konto: "+Get(user,"name"),16));liveResult.Text="Noch kein Scan";liveStatus.Text="Live-Scan: wartet auf Verbindung";liveResult.ForeColor=Color.White;liveStatus.ForeColor=muted;root.Controls.Add(liveResult);root.Controls.Add(liveStatus);root.Controls.Add(content);
   initializing=true;kindBox.Items.Clear();foreach(var k in kinds)kindBox.Items.Add(k.Label);kindBox.SelectedIndex=0;kind="spools";
   farmBox.SelectionChangeCommitted-=FarmChanged;kindBox.SelectionChangeCommitted-=KindChanged;farmBox.SelectionChangeCommitted+=FarmChanged;kindBox.SelectionChangeCommitted+=KindChanged;
-  root.Controls.Add(Line(TextLabel("Farm"),farmBox,TextLabel("Bereich"),kindBox));
-  root.Controls.Add(Line(Btn("Aktualisieren",LoadRecords),Btn("Neu",()=>Edit(null)),Btn("Bearbeiten",()=>Edit(Selected())),Btn("Löschen",Delete)));
-  var scan=Field();scan.PlaceholderText="RFID / NFC-ID / Rollen-ID (USB-Scanner)";
-  var scanButton=Btn("Rolle suchen",()=>FindSpool(scan.Text));
-  scan.KeyDown+=async(_,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;var code=scan.Text;scan.Clear();await Run(()=>FindSpool(code));}};
-  root.Controls.Add(Line(scan,scanButton,Btn("Wiegen",()=>Weigh(Selected()))));
-  grid.BackgroundColor=panel;grid.ForeColor=Color.Black;root.Controls.Add(grid);
-  root.Controls.Add(TextLabel("Windows verwaltet gemeinsame Datensätze. Direkte Druckerverbindungen bleiben derzeit in Android."));
-  initializing=false;await LoadFarms();liveTimer.Start();
+  StyleGrid(grid);initializing=false;await LoadFarms();await Navigate("dashboard");liveTimer.Start();
  }
  async void FarmChanged(object? s,EventArgs e){if(!initializing&&!busy)await Run(LoadRecords);}
  async void KindChanged(object? s,EventArgs e){if(!initializing&&!busy&&kindBox.SelectedIndex>=0){kind=kinds[kindBox.SelectedIndex].Key;await Run(LoadRecords);}}
@@ -132,7 +141,7 @@ sealed class MeshWindow : Form {
  }
  async Task FindSpool(string code){
   if(string.IsNullOrWhiteSpace(code))return;code=code.Trim();
-  var data=await MatchScan(code);ShowScan(code,data,"Lokaler Scan");
+  var data=InventoryRows("spools").FirstOrDefault(d=>Get(d,"id").Equals(code,StringComparison.OrdinalIgnoreCase)||(Get(d,"tag")!=""&&NormalTag(Get(d,"tag"))==NormalTag(code)));if(data==null)data=await MatchScan(code);ShowScan(code,data,"Lokaler Scan");
   try{
    var j=await api.Call("my/live-scan",HttpMethod.Post,new(){["code"]=code,["device"]=liveDevice,["spool"]=data?.DeepClone()});
    liveSeen=Get(j["scan"] as JsonObject,"id");liveStatus.Text="Live-Scan: gesendet";
@@ -145,7 +154,7 @@ sealed class MeshWindow : Form {
    var v=j["scan"] as JsonObject;if(v==null||Get(v,"id")==liveSeen)return;
    if(Get(v,"device")==liveDevice){liveSeen=Get(v,"id");return;}
    var code=Get(v,"code");var data=v["spool"] as JsonObject;
-   if(data==null&&Farm!=null)data=await MatchScan(code,Get(v,"serial"));
+   if(data==null){var uid=Get(v,"serial");data=InventoryRows("spools").FirstOrDefault(d=>(uid==""&&Get(d,"id").Equals(code,StringComparison.OrdinalIgnoreCase))||(Get(d,"tag")!=""&&NormalTag(Get(d,"tag"))==NormalTag(uid==""?code:uid)));}if(data==null&&Farm!=null&&screen=="shared")data=await MatchScan(code,Get(v,"serial"));
    if(IsDisposed)return;liveSeen=Get(v,"id");ShowScan(code,data,"Live-Scan vom Handy");
   }catch{if(!IsDisposed)liveStatus.Text="Live-Scan: offline / Cloud nicht erreichbar";}finally{busy=false;}
  }
