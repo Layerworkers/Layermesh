@@ -258,3 +258,22 @@ test('browser script starts with login even when the API never responds; QR deco
  const qr=await worker.fetch(new Request(origin+'/app/qr.js?v=2'),env);assert.equal(qr.status,200);
  const qrContext={};vm.runInNewContext(await qr.text(),qrContext);assert.equal(typeof qrContext.jsQR,'function');
 });
+
+test('web printer telemetry is private and control requests require the current active job',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const invite=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const friend=await r('join','POST',{name:'Friend',invite:invite.invite});
+ const rows=[{id:'123',name:'Kobra',model:'Kobra S1',online:1,busy:2,project:'456',progress:43,nozzle:205,token:'private'}];
+ assert.equal((await r('my/printer-live','POST',{rows},a.session)).status,200);
+ const live=await r('my/printer-live','GET',undefined,a.session);assert.equal(live.rows[0].progress,43);assert.equal(live.rows[0].token,undefined);
+ assert.equal((await r('my/printer-live','GET',undefined,friend.session)).rows.length,0);
+ const control={action:'request',kind:'control',printer:'123',project:'456',command:'pause'};
+ assert.equal((await r('my/print-relay','POST',control,friend.session)).status,409);
+ assert.equal((await r('my/print-relay','POST',{...control,project:'789'},a.session)).status,409);
+ assert.equal((await r('my/print-relay','POST',{...control,command:'resume'},a.session)).status,409);
+ const job=await r('my/print-relay','POST',control,a.session);
+ assert.equal(job.status,200);assert.equal(job.request.project,'456');
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.request.id},a.session)).claimed,true);
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.request.id},a.session)).claimed,false);
+});
