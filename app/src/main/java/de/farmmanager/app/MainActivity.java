@@ -185,12 +185,13 @@ public class MainActivity extends Activity {
   meshExecutor.execute(()->{if(id.equals(vendorAccount))syncVendorVault(true,false);});
  }
  // Only encrypted envelopes cross the Layer Mesh server. No Anycubic token enters JavaScript.
+ private void vendorStatus(String id,String message){if(id.equals(vendorAccount))js("vendorSyncStatus("+JSONObject.quote(message)+")");}
  private void syncVendorVault(boolean publish,boolean revoke){
   String id=vendorAccount;if(id.isEmpty())return;
   try{
    String session=secrets.get("layermesh_session"),key=secrets.get(vaultKey(id));
    if(session==null)return;
-   if(key==null){if(publish||revoke)notice("Für die geräteübergreifende Anycubic-Verbindung einmal bei Layer Mesh neu anmelden.");return;}
+   if(key==null){vendorStatus(id,"Gemeinsame Anmeldung: Schlüssel fehlt. Einmal bei Layer Mesh ab- und wieder anmelden.");if(publish||revoke)notice("Für die geräteübergreifende Anycubic-Verbindung einmal bei Layer Mesh neu anmelden.");return;}
    if(!publish&&!revoke&&System.currentTimeMillis()-vaultChecked<20000)return;
    vaultChecked=System.currentTimeMillis();
    JSONObject remote=meshHttp("my/vendor-vault","GET",null,session);
@@ -199,18 +200,19 @@ public class MainActivity extends Activity {
    if(revoke||publish&&local!=null||revision==0&&local!=null){
     Object envelope=revoke?JSONObject.NULL:VendorVault.encrypt(id,key,local);
     JSONObject result=meshHttp("my/vendor-vault","PUT",new JSONObject().put("revision",revision).put("envelope",envelope),session);
-    secrets.put(vaultRevisionKey(id),Long.toString(result.getLong("revision")));return;
+    secrets.put(vaultRevisionKey(id),Long.toString(result.getLong("revision")));vendorStatus(id,revoke?"Gemeinsame Sitzung getrennt.":"Gemeinsame Sitzung verschlüsselt gespeichert.");return;
    }
-   if(revision==0||Long.toString(revision).equals(known))return;
+   if(revision==0){vendorStatus(id,"Keine Anycubic-Sitzung im Layer-Mesh-Konto gespeichert.");return;}
+   if(Long.toString(revision).equals(known)){vendorStatus(id,remote.isNull("envelope")?"Gemeinsame Sitzung getrennt.":"Gemeinsame Sitzung synchronisiert.");return;}
    if(remote.isNull("envelope")){
     secrets.remove(vaultRecordKey(id));secrets.remove("anycubic");secrets.put(vaultRevisionKey(id),Long.toString(revision));
-    runOnUiThread(()->{if(id.equals(vendorAccount))clearVendorUi();});return;
+    vendorStatus(id,"Gemeinsame Sitzung getrennt.");runOnUiThread(()->{if(id.equals(vendorAccount))clearVendorUi();});return;
    }
    String raw=VendorVault.decrypt(id,key,remote.getString("envelope"));JSONObject r=new JSONObject(raw);
    if(r.getString("token").length()<20||!r.getString("app").matches("[A-Za-z0-9]{32}")||!r.getString("secret").matches("[A-Za-z0-9]{32}"))throw new IOException("Sitzungsdaten ungültig.");
    secrets.put(vaultRecordKey(id),raw);secrets.put("anycubic",raw);secrets.put(vaultRevisionKey(id),Long.toString(revision));
-   runOnUiThread(()->{if(id.equals(vendorAccount)){clearVendorUi();restoreSession(false);}});
-  }catch(Exception e){if(publish||revoke)notice("Gemeinsame Anycubic-Sitzung nicht bestätigt. Server oder Layer-Mesh-Anmeldung prüfen.");}
+   vendorStatus(id,"Gemeinsame Sitzung übernommen; Anycubic wird geprüft.");runOnUiThread(()->{if(id.equals(vendorAccount)){clearVendorUi();restoreSession(false);}});
+  }catch(Exception e){vendorStatus(id,"Gemeinsame Sitzung nicht abrufbar. Cloudflare-Worker, Internet oder Layer-Mesh-Anmeldung prüfen.");if(publish||revoke)notice("Gemeinsame Anycubic-Sitzung nicht bestätigt. Server oder Layer-Mesh-Anmeldung prüfen.");}
  }
  private void connectBrowserToken(String token,boolean store){
     int g=++generation;busy=true;cloud=null;js("cloudLoading()");new Thread(()->{
