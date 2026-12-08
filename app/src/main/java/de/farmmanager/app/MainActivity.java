@@ -221,7 +221,7 @@ public class MainActivity extends Activity {
       String saved=secrets.get("anycubic");
       if(saved!=null){
         JSONObject record=new JSONObject(saved);String token=record.getString("token");
-        if("manual".equals(record.optString("mode"))){
+        if(record.has("app")&&record.has("secret")){
           cloud=new CloudReader(record.getString("app"),record.getString("secret"),token);generation++;refresh(true);
         }else connectBrowserToken(token,false);
         return;
@@ -299,8 +299,8 @@ public class MainActivity extends Activity {
       runOnUiThread(()->{
         checkingUpdate=false;
         if(release==null){new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Release-Prüfung fehlgeschlagen: "+(failure==null?"Unbekannter Fehler":failure)).setNegativeButton("Schließen",null).setPositiveButton("Releases öffnen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/releases")).show();return;}
-        if(ReleaseInfo.newer(release.version,"1.0.15"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
-        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.15\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
+        if(ReleaseInfo.newer(release.version,"1.0.16"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
+        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.16\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
       });
     },"FarmUpdates").start();
  }
@@ -475,6 +475,16 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void mesh(String id,String action,String payload){meshRequest(id,action,payload);}
  @JavascriptInterface public void openAccountRecovery(){runOnUiThread(()->external("https://layermesh-cloud.mio-raphael.workers.dev/recover"));}
  @JavascriptInterface public void openMeshAdmin(){runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://layermesh-cloud.mio-raphael.workers.dev/admin")));}catch(Exception e){notice("Browser nicht verfügbar.");}});}
+ @JavascriptInterface public void controlPrint(String printer,String project,String action){runOnUiThread(()->{
+  if(cloud==null||printBusy||!foreground||vendorAccount.isEmpty()||!Arrays.asList("pause","resume","stop").contains(action)){notice("Druckersteuerung gerade nicht verfügbar.");return;}
+  CloudReader c=cloud;int g=generation;
+  String label=action.equals("pause")?"Pausieren":action.equals("resume")?"Fortsetzen":"Abbrechen";
+  new AlertDialog.Builder(MainActivity.this).setTitle("Druck "+label.toLowerCase(java.util.Locale.ROOT)+"?").setMessage(action.equals("stop")?"Der laufende Druck wird endgültig abgebrochen.":"Nur ausführen, wenn die Situation am Drucker sicher ist.").setNegativeButton("Zurück",null).setPositiveButton(label,(d,w)->{
+   if(printBusy||g!=generation||!foreground)return;printBusy=true;
+   new Thread(()->{try{c.controlPrint(printer,project,action);runOnUiThread(()->{printBusy=false;if(g==generation){notice("Befehl gesendet. Druckerstatus prüfen.");refresh(false);pollJobs();}});}catch(Exception e){runOnUiThread(()->{printBusy=false;if(g==generation)notice(e instanceof IOException?e.getMessage():"Druckerbefehl nicht bestätigt.");});}},"FarmControl").start();
+  }).show();
+ });}
+ @JavascriptInterface public void openModelCatalog(String source){runOnUiThread(()->external("makerworld".equals(source)?"https://makerworld.com/de":"https://www.makeronline.com/en"));}
  @JavascriptInterface public void listCloudFiles(int page){runOnUiThread(()->fileList(page));}
  @JavascriptInterface public void cloudFileDetail(String id){runOnUiThread(()->fileDetail(id));}
  @JavascriptInterface public void prepareCloudPrint(String printer,String file,String mapping,boolean verified){runOnUiThread(()->prepareStart(printer,file,mapping,verified));}
