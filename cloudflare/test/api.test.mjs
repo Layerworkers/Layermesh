@@ -116,3 +116,20 @@ test('account recovery page and current auth capability',async()=>{
  assert.equal(j.user.admin,true);
  assert.equal((await r('password-login','POST',{username:'owner',verifier:'f'.repeat(64)})).user.id,a.user.id);
 });
+
+ test('live scans are account-private and visible to two sessions',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const second=await r('login','POST',{loginKey:a.loginKey});
+ const invite=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const b=await r('join','POST',{invite:invite.invite,name:'Other'});
+ assert.equal((await r('my/live-scan')).status,401);
+ assert.equal((await r('my/live-scan','GET',undefined,a.session)).scan,null);
+ const sent=await r('my/live-scan','POST',{code:'FM-0001',device:'android_1',spool:{name:'PLA',remain:748,token:'secret'}},a.session);
+ assert.equal(sent.status,201);assert.equal(sent.scan.spool.remain,748);assert.equal(sent.scan.spool.token,undefined);
+ assert.equal((await r('my/live-scan','GET',undefined,second.session)).scan.id,sent.scan.id);
+ assert.equal((await r('my/live-scan','GET',undefined,b.session)).scan,null);
+ assert.equal((await r('my/live-scan','POST',{code:'',device:'windows_1'},second.session)).status,400);
+ const reply=await r('my/live-scan','POST',{code:'OTHER',device:'windows_1'},second.session);
+ assert.equal((await r('my/live-scan','GET',undefined,a.session)).scan.id,reply.scan.id);
+ });
