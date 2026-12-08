@@ -7,6 +7,7 @@ export const schema = [
   "CREATE TABLE IF NOT EXISTS live_scans (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, payload TEXT NOT NULL, created_at INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS account_inventory (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS print_relay (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, files TEXT, files_at INTEGER, request TEXT, request_id TEXT, request_at INTEGER)",
+  "CREATE TABLE IF NOT EXISTS vendor_vault (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, envelope TEXT, revision INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS farms (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS members (farm_id TEXT NOT NULL REFERENCES farms(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, role TEXT NOT NULL CHECK(role IN ('owner','member','viewer')), PRIMARY KEY(farm_id,user_id))",
   "CREATE INDEX IF NOT EXISTS members_user ON members(user_id)",

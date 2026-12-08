@@ -290,6 +290,20 @@ async function printRelay(req,db,user){
  try{return await run()}catch(e){if(!/no such table.*print_relay/i.test(String(e?.message)))throw e;await exec(db,'CREATE TABLE IF NOT EXISTS print_relay (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, files TEXT, files_at INTEGER, request TEXT, request_id TEXT, request_at INTEGER)');return run();}
 }
 
+async function vendorVault(req,db,user){
+ if(!['GET','PUT'].includes(req.method))fail(405,'Methode nicht erlaubt.');
+ const v=req.method==='PUT'?await body(req,40000):null;
+ if(v&&(!Number.isSafeInteger(v.revision)||v.revision<0||!(v.envelope===null||typeof v.envelope==='string'&&v.envelope.length<=30000&&/^v1\.[A-Za-z0-9+/]{16}\.[A-Za-z0-9+/]+={0,2}$/.test(v.envelope))))fail(400,'Verschlüsselte Sitzung ungültig.');
+ async function run(){
+  const old=await one(db,'SELECT envelope,revision FROM vendor_vault WHERE user_id=?',user.id);
+  if(!v)return json({envelope:old?.envelope??null,revision:old?.revision||0});
+  if((old?.revision||0)!==v.revision)fail(409,'Sitzung inzwischen geändert.');
+  const result=old?await exec(db,'UPDATE vendor_vault SET envelope=?,revision=revision+1 WHERE user_id=? AND revision=?',v.envelope,user.id,v.revision):await exec(db,'INSERT OR IGNORE INTO vendor_vault(user_id,envelope,revision) VALUES(?,?,1)',user.id,v.envelope);
+  if(!changed(result))fail(409,'Sitzung inzwischen geändert.');
+  return json({envelope:v.envelope,revision:v.revision+1});
+ }
+ try{return await run()}catch(e){if(!/no such table.*vendor_vault/i.test(String(e?.message)))throw e;await exec(db,'CREATE TABLE IF NOT EXISTS vendor_vault (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, envelope TEXT, revision INTEGER NOT NULL)');return run();}
+}
 async function accountInventory(req,db,user){
  if(!['GET','PUT'].includes(req.method))fail(405,'Methode nicht erlaubt.');
  const incoming=req.method==='PUT'?await body(req,400000):null;
@@ -348,7 +362,7 @@ async function handle(req,env){
  if(!db)fail(503,'D1-Datenbank nicht verbunden.');
  if(method==='GET'&&url.pathname==='/v1/health'){
    let initialized=false;try{initialized=!!await one(db,'SELECT id FROM setup WHERE id=1');}catch{}
-   return json({service:'layermesh-cloud',api:2,initialized,passwordLogin:true,accountInventory:true,liveScan:true,printRelay:true});
+   return json({service:'layermesh-cloud',api:2,initialized,passwordLogin:true,accountInventory:true,liveScan:true,printRelay:true,vendorVault:true});
  }
  if(method==='POST'&&url.pathname==='/v1/setup')return setup(req,env);
  // Do not run costly DDL on normal public requests.
@@ -373,6 +387,7 @@ async function handle(req,env){
    return json({loginKey:next,...await issue(db,user)});
  }
  if(url.pathname==='/v1/my/print-relay')return printRelay(req,db,user);
+ if(url.pathname==='/v1/my/vendor-vault')return vendorVault(req,db,user);
  if(url.pathname==='/v1/my/inventory')return accountInventory(req,db,user);
  if(url.pathname==='/v1/my/live-scan')return liveScan(req,db,user);
  if(p[1]==='farms')return farmRoute(req,db,user,url,p);

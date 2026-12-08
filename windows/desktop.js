@@ -42,7 +42,7 @@
  window.desktopQrResult=code=>{qrBusy=false;if(!code||!cam)return;stopCam();const v=document.querySelector('#video');if(v)v.style.display='none';const control=document.querySelector('#camControl');if(control)control.innerHTML='';findScan(code)};
  window.desktopBackup=raw=>applyBackup(raw,'Windows-Sicherung');
  document.addEventListener('DOMContentLoaded',()=>{
-  document.querySelector('.sidefoot div:last-child').textContent='Desktop · 1.0.14';
+  document.querySelector('.sidefoot div:last-child').textContent='Desktop · 1.0.15';
   const style=document.createElement('style');style.textContent='.content{max-width:1700px}.side{scrollbar-width:thin} @media(min-width:1350px){.printergrid{grid-template-columns:repeat(3,minmax(0,1fr))}}';document.head.append(style);
  });
 })();
