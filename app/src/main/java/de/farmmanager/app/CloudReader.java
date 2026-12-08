@@ -74,6 +74,48 @@ final class CloudReader {
     Object response=request("/work/operation/sendOrder",payload);
     if(!(response instanceof JSONObject)||((JSONObject)response).optString("msgid","").isEmpty())throw new IOException("Keine Auftragsquittung. Status am Drucker prüfen, nicht erneut senden.");
  }
+ synchronized JSONArray settingChoices(String printer,String project,String kind)throws Exception{
+    if(!CloudPrint.id(printer)||!owned.contains(printer))throw new IOException("Drucker nicht im Konto.");
+    Object raw=get("/v2/printer/info?id="+printer);
+    if(!(raw instanceof JSONObject))throw new IOException("Druckerstatus fehlt.");
+    JSONObject info=(JSONObject)raw;
+    if(!printer.equals(info.optString("id"))||info.optInt("device_status")!=1)throw new IOException("Drucker nicht online.");
+    JSONArray out=new JSONArray();int busy=info.optInt("is_printing");
+    if("light".equals(kind)){
+      String model=info.optString("model",models.get(printer));
+      if(model==null||!model.toLowerCase(java.util.Locale.ROOT).matches(".*\\bkobra\\s+s1(?:\\s+combo)?\\s*$"))throw new IOException("Lichttyp dieses Modells noch nicht bestätigt.");
+      if(busy!=1&&busy!=2&&busy!=3)throw new IOException("Druckerstatus unbekannt.");
+      out.put(new JSONObject().put("value",1).put("label","Licht einschalten")).put(new JSONObject().put("value",0).put("label","Licht ausschalten"));return out;
+    }
+    if(!CloudPrint.id(project)||busy!=2)throw new IOException("Ein laufender Druck ist erforderlich.");
+    JSONArray rows=jobs();int count=0;boolean match=false;
+    for(int i=0;i<rows.length();i++){JSONObject j=rows.optJSONObject(i);if(j!=null&&printer.equals(j.optString("printer_id"))&&j.optInt("print_status")==1){count++;match=project.equals(j.optString("id"));}}
+    if(count!=1||!match)throw new IOException("Druckauftrag hat sich geändert.");
+    Object detail=get("/v2/project/info?id="+project);
+    if(!(detail instanceof JSONObject))throw new IOException("Druckeinstellungen nicht verfügbar.");
+    JSONObject d=(JSONObject)detail;
+    if(d.has("id")&&!project.equals(d.optString("id")))throw new IOException("Druckauftrag hat sich geändert.");
+    if("fan".equals(kind)){
+      int pct=d.optInt("fan_speed_pct",-1);if(pct<0||pct>100)throw new IOException("Bauteillüfter wird von diesem Drucker nicht gemeldet.");
+      for(int n=0;n<=100;n+=10)out.put(new JSONObject().put("value",n).put("label",n+" %"+(n==pct?" (aktuell)":"")));
+    }else if("speed".equals(kind)){
+      JSONArray modes=d.optJSONArray("print_speed_model_des");
+      if(modes!=null)for(int i=0;i<modes.length()&&i<12;i++){JSONObject m=modes.optJSONObject(i);if(m==null)continue;int n=m.optInt("print_speed_mode",-1);String name=CloudPrint.text(m,"title","");if(n>=0&&n<=100&&!name.isEmpty())out.put(new JSONObject().put("value",n).put("label",name));}
+    }
+    if(out.length()==0)throw new IOException("Diese Einstellung wird vom Drucker nicht gemeldet.");return out;
+ }
+ synchronized void applySetting(String printer,String project,String kind,int value)throws Exception{
+    JSONArray options=settingChoices(printer,project,kind);boolean allowed=false;
+    for(int i=0;i<options.length();i++)if(options.getJSONObject(i).getInt("value")==value)allowed=true;
+    if(!allowed)throw new IOException("Einstellung nicht unterstützt.");
+    JSONObject order=new JSONObject().put("printer_id",Long.parseLong(printer));
+    if("fan".equals(kind))order.put("order_id","1221").put("data",new JSONObject().put("fan_speed_pct",value));
+    else if("speed".equals(kind))order.put("order_id",6).put("project_id",Long.parseLong(project)).put("data",new JSONObject().put("settings",new JSONObject().put("print_speed_mode",value)));
+    else if("light".equals(kind))order.put("order_id","1233").put("data",new JSONObject().put("type",2).put("status",value).put("brightness",value==1?100:0));
+    else throw new IOException("Unbekannte Einstellung.");
+    Object response=request("/work/operation/sendOrder",order);
+    if(!(response instanceof JSONObject)||((JSONObject)response).optString("msgid","").isEmpty())throw new IOException("Keine Auftragsquittung. Status am Drucker prüfen.");
+ }
  JSONArray jobs()throws Exception{
     Object raw=get("/work/project/getProjects?page=1&limit=100");
     if(!(raw instanceof JSONArray))throw new IOException("Druckaufträge nicht verfügbar.");return (JSONArray)raw;
