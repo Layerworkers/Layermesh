@@ -16,5 +16,7 @@
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <EmbeddedResource Include="../app/src/main/assets/index.html" LogicalName="LayerMesh.index.html" />
     <EmbeddedResource Include="desktop.js" LogicalName="LayerMesh.desktop.js" />
+    <EmbeddedResource Include="camera.html" LogicalName="LayerMesh.camera.html" />
+    <EmbeddedResource Include="camera.js" LogicalName="LayerMesh.camera.js" />
   </ItemGroup>
 </Project>
