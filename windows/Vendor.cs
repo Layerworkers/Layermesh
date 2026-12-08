@@ -96,6 +96,13 @@ sealed class Vendor:IDisposable {
   return new(){["order"]=order,["file"]=J.G(f,"name"),["printer"]=Txt(p,"name",model),["profile"]=profile,["model"]=model};
  }
  public async Task Submit(JsonObject order){var j=await Request("/work/operation/sendOrder",order);if(J.G(j,"msgid")=="")throw new Exception("Keine Auftragsquittung; Druckerstatus prüfen, nicht erneut senden.");}
+ public async Task<JsonObject> Camera(string id){
+  if(!Id(id)||!owned.Contains(id))throw new Exception("Drucker nicht im verbundenen Konto.");
+  var raw=J.O(await Request("/work/operation/sendOrder",new(){["order_id"]="1001",["printer_id"]=long.Parse(id),["shengwang_rtc_support"]=true}));
+  var s=raw["shengwang"] as JsonObject??throw new Exception("Kein unterstützter Agora-Kamerastream.");
+  var result=(JsonObject)s.DeepClone();result["publisher_uid"]=raw["shengwang_device"]?["uid"]?.DeepClone()??s["uid"]?.DeepClone()??JsonValue.Create(0);
+  return result;
+ }
  public async Task<JsonArray> Jobs()=>J.A(await Request("/work/project/getProjects?page=1&limit=100"));
  public void Dispose()=>http.Dispose();
 }
