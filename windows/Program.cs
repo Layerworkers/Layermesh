@@ -97,7 +97,7 @@ sealed class MeshWindow:Form {
  public MeshWindow(){Text="Layer Mesh";Width=1440;Height=900;MinimumSize=new Size(850,600);BackColor=Color.FromArgb(23,37,45);Controls.Add(web);api=new(store);Shown+=async(_,_)=>await Init();timer.Tick+=async(_,_)=>await RefreshVendor();FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();api.Dispose();vendor?.Dispose();};}
  static string Resource(string name){using var s=typeof(MeshWindow).Assembly.GetManifestResourceStream(name)??throw new Exception("Ressource fehlt.");using var r=new StreamReader(s);return r.ReadToEnd();}
  async Task Init(){try{
-  string folder=Path.Combine(store.Root,"ui");Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"index.html"),Resource("LayerMesh.index.html"),Encoding.UTF8);
+  string folder=Path.Combine(store.Root,"ui");Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"index.html"),Resource("LayerMesh.index.html").Replace("Version 1.0.12","Version 1.0.13").Replace("1.0.12</span>","1.0.13</span>").Replace("const liveScanDevice='android_'","const liveScanDevice='windows_'").Replace("if(printRelayBusy||","if(window.FarmAndroid?.desktop||printRelayBusy||").Replace("Live-Scan vom PC","Live-Scan vom anderen Gerät"),Encoding.UTF8);
   environment=await CoreWebView2Environment.CreateAsync(userDataFolder:Path.Combine(store.Root,"WebView"));
   await web.EnsureCoreWebView2Async(environment);var core=web.CoreWebView2;
   core.SetVirtualHostNameToFolderMapping("layermesh.local",folder,CoreWebView2HostResourceAccessKind.DenyCors);
@@ -115,7 +115,7 @@ sealed class MeshWindow:Form {
  Task Callback(string name,params object?[] args)=>JS(name+"("+string.Join(",",args.Select(a=>JsonSerializer.Serialize(a)))+")");
  void Open(string url){if(Uri.TryCreate(url,UriKind.Absolute,out var u)&&u.Scheme=="https"&&string.IsNullOrEmpty(u.UserInfo))Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});}
  string VendorKey=>"vendor_"+account;
- async Task SetAccount(string id){if(id==account)return;generation++;vendor=null;timer.Stop();account=id;await Callback("desktopAccount",id);}
+ async Task SetAccount(string id){if(id==account)return;generation++;CloseCamera();vendor=null;timer.Stop();account=id;await Callback("desktopAccount",id);}
  async Task Message(string raw){
   string m="",id="";try{if(raw.Length>7_000_000)return;var message=J.O(JsonNode.Parse(raw));m=J.G(message,"method");var a=J.A(message["args"]);string Arg(int i)=>i<a.Count?J.S(a[i]):"";
    if(m=="mesh"){id=Arg(0);if(!Regex.IsMatch(id,@"^\d{1,12}$"))return;string action=Arg(1);var result=await api.Dispatch(action,J.O(JsonNode.Parse(Arg(2))));
@@ -133,13 +133,14 @@ sealed class MeshWindow:Form {
     case "loginCloud":await LoginVendor();break;
     case "configureCloud":await ConfigureVendor();break;
     case "refreshCloud":if(vendor==null)await LoginVendor();else await RefreshVendor();break;
-    case "disconnectCloud":generation++;vendor=null;timer.Stop();store.Put(VendorKey,"");await Callback("cloudDisconnected");break;
+    case "disconnectCloud":generation++;CloseCamera();vendor=null;timer.Stop();store.Put(VendorKey,"");await Callback("cloudDisconnected");break;
     case "listCloudFiles":await Callback("filesResult",int.Parse(Arg(0)),(await RequireVendor().Files(int.Parse(Arg(0)))).ToJsonString());break;
     case "cloudFileDetail":await Callback("fileDetailResult",(await RequireVendor().Details(Arg(0))).ToJsonString());break;
     case "prepareCloudPrint":await Print(Arg(0),Arg(1),J.A(JsonNode.Parse(Arg(2))),Arg(3)=="true");break;
     case "refreshPrintJobs":await Callback("printJobsResult",(await RequireVendor().Jobs()).ToJsonString());break;
     case "cloudCamera":await Camera(Arg(0));break;
-    case "closeCloudCamera":break;
+    case "closeCloudCamera":CloseCamera();break;
+    case "positionCamera":PositionCamera(Arg(0),J.S(a[1]),J.S(a[2]),J.S(a[3]),J.S(a[4]),J.S(a[5]),Arg(6)=="true");break;
     case "decodeQr":await Decode(Arg(0));break;
     case "chooseBackup":using(var d=new OpenFileDialog{Filter="JSON (*.json)|*.json"})if(d.ShowDialog(this)==DialogResult.OK&&new FileInfo(d.FileName).Length<=5_000_000)await Callback("desktopBackup",File.ReadAllText(d.FileName));break;
     case "saveFile":case "savePng":using(var d=new SaveFileDialog{FileName=Path.GetFileName(Arg(0)),Filter=m=="savePng"?"PNG (*.png)|*.png":"Alle Dateien|*.*"})if(d.ShowDialog(this)==DialogResult.OK){if(m=="savePng")File.WriteAllBytes(d.FileName,Convert.FromBase64String(Arg(1)));else File.WriteAllText(d.FileName,Arg(1));}break;
@@ -169,14 +170,36 @@ sealed class MeshWindow:Form {
  async Task ConfigureVendor(){using var f=new Form{Text="Anycubic API-Verbindung",Width=500,Height=300,StartPosition=FormStartPosition.CenterParent};var l=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(16)};f.Controls.Add(l);TextBox Field(string text,bool password=false){l.Controls.Add(new Label{Text=text,AutoSize=true});var t=new TextBox{Width=420,UseSystemPasswordChar=password};l.Controls.Add(t);return t;}var a=Field("App-ID"),s=Field("App-Schlüssel",true),t=Field("Web-Token",true);var b=new Button{Text="Verbinden",DialogResult=DialogResult.OK};l.Controls.Add(b);f.AcceptButton=b;if(f.ShowDialog(this)==DialogResult.OK){if(!Regex.IsMatch(a.Text,@"^[A-Za-z0-9]{32}$")||!Regex.IsMatch(s.Text,@"^[A-Za-z0-9]{32}$")||t.Text.Length<20||t.Text.Any(char.IsWhiteSpace))throw new Exception("API-Daten prüfen.");await ConnectVendor(t.Text,a.Text,s.Text);}}
  async Task Print(string printer,string file,JsonArray mapping,bool verified){
   if(!verified||printing||DateTime.UtcNow-lastPrint<TimeSpan.FromSeconds(30))throw new Exception("Druckdaten prüfen oder laufende Anfrage abwarten.");
-  printing=true;var c=RequireVendor();int g=generation;try{
+  var c=RequireVendor();printing=true;int g=generation;try{
    var plan=await c.Prepare(printer,file,mapping);if(g!=generation)return;
    if(MessageBox.Show(this,J.G(plan,"file")+"\nDrucker: "+J.G(plan,"printer")+"\nProfil: "+J.G(plan,"profile")+"\n\nDruckbett frei? Düse, Material, Modell und sichere Umgebung geprüft?","Druck verbindlich starten?",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
    var fresh=await c.Prepare(printer,file,mapping);if(g!=generation||!JsonNode.DeepEquals(plan,fresh))throw new Exception("Druckerdaten geändert. Neu prüfen.");
    lastPrint=DateTime.UtcNow;await c.Submit(J.O(fresh["order"]));await Callback("printSent","Druckauftrag gesendet. Bestätigung am Drucker prüfen.");
   }finally{printing=false;}
  }
- string cameraId="";
- async Task Camera(string id){cameraId=id;RequireVendor();await Callback("cameraClosed",id);if(MessageBox.Show(this,"Die integrierte Agora-Livekamera ist auf Windows noch nicht verfügbar. Offizielle Anycubic-Webansicht öffnen?","Druckerkamera",MessageBoxButtons.YesNo)==DialogResult.Yes)Open("https://cloud-universe.anycubic.com/file");}
+ string cameraId="";WebView2? cameraView;
+ void CloseCamera(){cameraId="";var c=cameraView;cameraView=null;if(c!=null){Controls.Remove(c);c.Dispose();}}
+ void PositionCamera(string id,string x,string y,string w,string h,string scale,bool show){
+  if(cameraView==null||cameraId!=id)return;
+  double N(string s)=>double.TryParse(s,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var n)&&double.IsFinite(n)?n:0;
+  double factor=Math.Clamp(N(scale),0.5,4);var rect=new Rectangle((int)Math.Clamp(N(x)*factor,-5000,5000),(int)Math.Clamp(N(y)*factor,-5000,5000),(int)Math.Clamp(N(w)*factor,1,5000),(int)Math.Clamp(N(h)*factor,1,5000));
+  cameraView.Visible=show&&ClientRectangle.Contains(rect);if(cameraView.Visible){cameraView.Bounds=rect;cameraView.BringToFront();}
+ }
+ async Task Camera(string id){
+  CloseCamera();cameraId=id;var c=RequireVendor();int g=generation;
+  var session=await c.Camera(id);if(g!=generation||cameraId!=id)return;
+  const string url="https://layermesh-camera.local/camera.html";
+  var folder=Path.Combine(store.Root,"camera");Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"camera.html"),Resource("LayerMesh.camera.html"));File.WriteAllText(Path.Combine(folder,"camera.js"),Resource("LayerMesh.camera.js"));
+  var v=new WebView2{Visible=false};cameraView=v;Controls.Add(v);v.BringToFront();
+  try{
+   var env=await CoreWebView2Environment.CreateAsync(userDataFolder:Path.Combine(store.Root,"CameraWeb"));await v.EnsureCoreWebView2Async(env);if(cameraView!=v)return;
+   var core=v.CoreWebView2;core.SetVirtualHostNameToFolderMapping("layermesh-camera.local",folder,CoreWebView2HostResourceAccessKind.DenyCors);
+   core.Settings.AreDevToolsEnabled=false;core.Settings.AreDefaultContextMenusEnabled=false;core.Settings.IsWebMessageEnabled=false;
+   core.NavigationStarting+=(_,e)=>{if(e.Uri!=url)e.Cancel=true;};core.NewWindowRequested+=(_,e)=>e.Handled=true;
+   core.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
+   core.NavigationCompleted+=async(_,e)=>{if(cameraView==v&&e.IsSuccess)try{await core.ExecuteScriptAsync("startCamera("+session.ToJsonString()+")");}catch{}};
+   core.Navigate(url);
+  }catch{if(cameraView==v)CloseCamera();throw;}
+ }
  async Task Decode(string base64){if(decoding){await Callback("desktopQrResult","");return;}decoding=true;try{string code=await Task.Run(()=>{using var ms=new MemoryStream(Convert.FromBase64String(base64));using var img=new Bitmap(ms);if(img.Width*img.Height>2_000_000)return "";var rgb=new byte[img.Width*img.Height*3];for(int y=0;y<img.Height;y++)for(int x=0;x<img.Width;x++){var c=img.GetPixel(x,y);int k=(y*img.Width+x)*3;rgb[k]=c.R;rgb[k+1]=c.G;rgb[k+2]=c.B;}var reader=new ZXing.BarcodeReaderGeneric{AutoRotate=true};return reader.Decode(new ZXing.RGBLuminanceSource(rgb,img.Width,img.Height,ZXing.RGBLuminanceSource.BitmapFormat.RGB24))?.Text??"";});await Callback("desktopQrResult",code);}finally{decoding=false;}}
 }
