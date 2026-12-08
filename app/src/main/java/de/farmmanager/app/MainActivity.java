@@ -311,8 +311,8 @@ public class MainActivity extends Activity {
       runOnUiThread(()->{
         checkingUpdate=false;
         if(release==null){new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Release-Prüfung fehlgeschlagen: "+(failure==null?"Unbekannter Fehler":failure)).setNegativeButton("Schließen",null).setPositiveButton("Releases öffnen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/releases")).show();return;}
-        if(ReleaseInfo.newer(release.version,"1.0.16"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
-        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.16\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
+        if(ReleaseInfo.newer(release.version,"1.0.17"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
+        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.17\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
       });
     },"FarmUpdates").start();
  }
@@ -420,6 +420,10 @@ public class MainActivity extends Activity {
      case "logout":path="logout";method="POST";break;
      case "farms":path="farms";break;
      case "inventory":path="my/inventory";break;
+     case "printerLive":path="my/printer-live";method="POST";data=input;break;
+     case "webCameraPoll":path="my/camera-relay";break;
+     case "webCameraClaim":path="my/camera-relay/claim";method="POST";data=input;break;
+     case "webCameraReply":path="my/camera-relay/reply";method="POST";data=input;break;
      case "printRelay":path="my/print-relay";break;
      case "writePrintRelay":path="my/print-relay";method="POST";data=input;break;
      case "writeInventory":path="my/inventory";method="PUT";data=input;break;
@@ -543,6 +547,29 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void openBuilds(){runOnUiThread(()->external("https://github.com/Layerworkers/LayerMesh/actions"));}
 
  @JavascriptInterface public void loginCloud(){runOnUiThread(MainActivity.this::loginCloud);}
+ private boolean webCameraBusy=false;
+ private String sealWebCamera(JSONObject session,String key)throws Exception{
+  JSONObject allowed=new JSONObject();for(String k:new String[]{"appid","channel","rtc_token","client_uid","publisher_uid","encryption_mode","encryption_key","encryption_kdf_salt"})if(session.has(k))allowed.put(k,session.get(k));
+  byte[] raw=allowed.toString().getBytes(StandardCharsets.UTF_8);if(raw.length>16000)throw new IOException("Kameradaten zu groß.");
+  byte[] publicBytes=java.util.Base64.getDecoder().decode(key);
+  java.security.PublicKey pub=java.security.KeyFactory.getInstance("RSA").generatePublic(new java.security.spec.X509EncodedKeySpec(publicBytes));
+  if(!(pub instanceof java.security.interfaces.RSAPublicKey)||((java.security.interfaces.RSAPublicKey)pub).getModulus().bitLength()!=2048)throw new IOException("Ungültiger Kameraschlüssel.");
+  byte[] aes=new byte[32],iv=new byte[12];java.security.SecureRandom rng=new java.security.SecureRandom();rng.nextBytes(aes);rng.nextBytes(iv);
+  javax.crypto.Cipher wrap=javax.crypto.Cipher.getInstance("RSA/ECB/OAEPPadding");
+  wrap.init(javax.crypto.Cipher.ENCRYPT_MODE,pub,new javax.crypto.spec.OAEPParameterSpec("SHA-256","MGF1",java.security.spec.MGF1ParameterSpec.SHA256,javax.crypto.spec.PSource.PSpecified.DEFAULT));
+  javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,new javax.crypto.spec.SecretKeySpec(aes,"AES"),new javax.crypto.spec.GCMParameterSpec(128,iv));
+  java.util.Base64.Encoder enc=java.util.Base64.getEncoder();String result="v1."+enc.encodeToString(wrap.doFinal(aes))+"."+enc.encodeToString(iv)+"."+enc.encodeToString(cipher.doFinal(raw));Arrays.fill(aes,(byte)0);Arrays.fill(raw,(byte)0);return result;
+ }
+ @JavascriptInterface public void approveWebCamera(String request,String printer,String key){runOnUiThread(()->{
+  if(request==null||!request.matches("[A-Za-z0-9_-]{1,96}")||printer==null||!printer.matches("[1-9][0-9]{0,18}")||key==null||!key.matches("[A-Za-z0-9+/]{392}")||cloud==null||!foreground||vendorAccount.isEmpty()||webCameraBusy)return;
+  String owner=vendorAccount;int g=generation;CloudReader reader=cloud;webCameraBusy=true;
+  Runnable deny=()->{webCameraBusy=false;if(owner.equals(vendorAccount))js("webCameraReply("+JSONObject.quote(owner)+","+JSONObject.quote(request)+",null)");};
+  new AlertDialog.Builder(MainActivity.this).setTitle("Live-Kamera im Browser freigeben?").setMessage("Ein Browser mit deinem Layer-Mesh-Konto möchte das Kamerabild ansehen. Nur bestätigen, wenn du diese Anfrage gerade selbst gestellt hast.").setNegativeButton("Ablehnen",(d,w)->deny.run()).setOnCancelListener(d->deny.run()).setPositiveButton("Freigeben",(d,w)->{
+   if(g!=generation||!foreground||!owner.equals(vendorAccount)){deny.run();return;}
+   new Thread(()->{try{String sealed=sealWebCamera(reader.openCamera(printer),key);runOnUiThread(()->{webCameraBusy=false;if(g==generation&&owner.equals(vendorAccount))js("webCameraReply("+JSONObject.quote(owner)+","+JSONObject.quote(request)+","+JSONObject.quote(sealed)+")");});}
+   catch(Exception e){runOnUiThread(()->{deny.run();notice("Browser-Kamera konnte nicht geöffnet werden.");});}},"WebCamera").start();
+  }).show();
+ });}
  @JavascriptInterface public void cloudCamera(String id){runOnUiThread(()->MainActivity.this.cloudCamera(id));}
  @JavascriptInterface public void closeCloudCamera(){runOnUiThread(()->{if(cameraViewer!=null)cameraViewer.dismiss();});}
  @JavascriptInterface public void positionCamera(String id,double x,double y,double w,double h,double scale,boolean show){runOnUiThread(()->{

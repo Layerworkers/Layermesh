@@ -258,3 +258,51 @@ test('browser script starts with login even when the API never responds; QR deco
  const qr=await worker.fetch(new Request(origin+'/app/qr.js?v=2'),env);assert.equal(qr.status,200);
  const qrContext={};vm.runInNewContext(await qr.text(),qrContext);assert.equal(typeof qrContext.jsQR,'function');
 });
+
+test('web printer telemetry is private and control requests require the current active job',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const invite=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const friend=await r('join','POST',{name:'Friend',invite:invite.invite});
+ const rows=[{id:'123',name:'Kobra',model:'Kobra S1',online:1,busy:2,project:'456',progress:43,nozzle:205,token:'private'}];
+ assert.equal((await r('my/printer-live','POST',{rows},a.session)).status,200);
+ const live=await r('my/printer-live','GET',undefined,a.session);assert.equal(live.rows[0].progress,43);assert.equal(live.rows[0].token,undefined);
+ assert.equal((await r('my/printer-live','GET',undefined,friend.session)).rows.length,0);
+ const control={action:'request',kind:'control',printer:'123',project:'456',command:'pause'};
+ assert.equal((await r('my/print-relay','POST',control,friend.session)).status,409);
+ assert.equal((await r('my/print-relay','POST',{...control,project:'789'},a.session)).status,409);
+ assert.equal((await r('my/print-relay','POST',{...control,command:'resume'},a.session)).status,409);
+ const job=await r('my/print-relay','POST',control,a.session);
+ assert.equal(job.status,200);assert.equal(job.request.project,'456');
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.request.id},a.session)).claimed,true);
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:job.request.id},a.session)).claimed,false);
+});
+
+test('camera request is account scoped, requires a live printer and one-time approval, and only returns encrypted packets',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const invite=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const friend=await r('join','POST',{name:'Friend',invite:invite.invite});
+ const keys=await crypto.subtle.generateKey({name:'RSA-OAEP',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},false,['encrypt','decrypt']);
+ const key=Buffer.from(await crypto.subtle.exportKey('spki',keys.publicKey)).toString('base64');
+ assert.equal(key.length,392);
+ assert.equal((await r('my/camera-relay','POST',{printer:'123',key},a.session)).status,409);
+ await r('my/printer-live','POST',{rows:[{id:'123',name:'Kobra',online:1,busy:1}]},a.session);
+ const req=await r('my/camera-relay','POST',{printer:'123',key},a.session);assert.equal(req.status,201);
+ assert.equal((await r('my/camera-relay','GET',undefined,friend.session)).camera,null);
+ assert.equal((await r('my/camera-relay/claim','POST',{id:req.id},friend.session)).claimed,false);
+ assert.equal((await r('my/camera-relay/claim','POST',{id:req.id},a.session)).claimed,true);
+ assert.equal((await r('my/camera-relay/claim','POST',{id:req.id},a.session)).claimed,false);
+ assert.equal((await r('my/camera-relay/reply','POST',{id:req.id,sealed:'plaintext'},a.session)).status,400);
+ const aes=crypto.getRandomValues(new Uint8Array(32)),iv=crypto.getRandomValues(new Uint8Array(12));
+ const wrapped=await crypto.subtle.encrypt({name:'RSA-OAEP'},keys.publicKey,aes);
+ const secret=await crypto.subtle.importKey('raw',aes,'AES-GCM',false,['encrypt']);
+ const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},secret,new TextEncoder().encode('test-session'));
+ const sealed=['v1',Buffer.from(wrapped).toString('base64'),Buffer.from(iv).toString('base64'),Buffer.from(data).toString('base64')].join('.');
+ assert.equal((await r('my/camera-relay/reply','POST',{id:req.id,sealed},friend.session)).accepted,false);
+ assert.equal((await r('my/camera-relay/reply','POST',{id:req.id,sealed},a.session)).accepted,true);
+ assert.equal((await r('my/camera-relay','GET',undefined,a.session)).camera.sealed,sealed);
+ assert.equal((await r('my/camera-relay/reply','POST',{id:req.id,sealed:null},a.session)).accepted,false);
+ const page=await worker.fetch(new Request('https://test.example/app/camera'),env);assert.equal(page.status,200);assert.match(page.headers.get('Content-Security-Policy'),/frame-ancestors 'self'/);
+ const js=await worker.fetch(new Request('https://test.example/app/camera.js'),env);assert.equal(js.status,200);new Function(await js.text());
+});
