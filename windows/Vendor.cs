@@ -58,7 +58,10 @@ sealed class Vendor:IDisposable {
   var raw=await Request("/work/printer/getPrinters");if(raw is not JsonArray list)throw new Exception("Druckerliste ungültig.");
   var result=new JsonArray();var ids=new HashSet<string>();
   foreach(var p in list.OfType<JsonObject>()){string id=J.G(p,"id");if(!Id(id))continue;ids.Add(id);var info=p;bool detail=false;try{var d=J.O(await Request("/v2/printer/info?id="+id));if(J.G(d,"id")==id){info=d;detail=true;}}catch{}
-   var slots=Slots(info);var r=new JsonObject{["id"]=id,["name"]=Txt(p,"name","Drucker"),["model"]=Txt(p,"model","Unbekannt"),["online"]=J.N(info,"device_status"),["busy"]=J.N(info,"is_printing"),["detail"]=detail,["aceSlots"]=slots,["ace"]=Ace(info,slots),["firmware"]=J.G(info["version"],"firmware_version")};Num(r,info["parameter"],"curr_nozzle_temp","nozzle");Num(r,info["parameter"],"curr_hotbed_temp","bed");result.Add(r);}
+   var slots=Slots(info);var r=new JsonObject{["id"]=id,["name"]=Txt(p,"name","Drucker"),["model"]=Txt(p,"model","Unbekannt"),["online"]=J.N(info,"device_status"),["busy"]=J.N(info,"is_printing"),["detail"]=detail,["aceSlots"]=slots,["ace"]=Ace(info,slots),["firmware"]=J.G(info["version"],"firmware_version")};Num(r,info["parameter"],"curr_nozzle_temp","nozzle");Num(r,info["parameter"],"curr_hotbed_temp","bed");if(J.N(r,"online")==1&&(J.N(r,"busy")==2||J.N(r,"busy")==3)&&info["project"] is JsonObject project){
+    double pct=J.D(project,"progress");if(double.IsFinite(pct)&&pct>=0&&pct<=100)r["progress"]=pct;
+    r["jobName"]=Txt(project,"filename");foreach(var (from,to) in new[]{("remain_time","remainingMinutes"),("curr_layer","currentLayer"),("total_layers","totalLayers")}){double n=J.D(project,from);if(double.IsFinite(n)&&n>=0)r[to]=n;}
+   }result.Add(r);}
   owned.Clear();foreach(var id in ids)owned.Add(id);return result;
  }
  static JsonArray Names(JsonObject f){var raw=f["printer_names"];var a=ArrayValue(raw);var o=new JsonArray();foreach(var v in a.Take(50)){var s=v is JsonObject?Txt(v,"name"):J.S(v);if(s!="")o.Add(s[..Math.Min(s.Length,200)]);}if(o.Count==0&&J.S(raw) is string q&&q!=""&&!q.StartsWith("[")&&!q.StartsWith("{")&&q!="null")o.Add(q[..Math.Min(q.Length,200)]);return o;}
