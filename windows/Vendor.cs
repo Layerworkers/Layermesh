@@ -106,6 +106,16 @@ sealed class Vendor:IDisposable {
   var result=(JsonObject)s.DeepClone();result["publisher_uid"]=raw["shengwang_device"]?["uid"]?.DeepClone()??s["uid"]?.DeepClone()??JsonValue.Create(0);
   return result;
  }
+ public async Task ControlPrint(string printer,string project,string action){
+  if(!Id(printer)||!Id(project)||!owned.Contains(printer))throw new Exception("Drucker oder Auftrag nicht im Konto.");
+  var info=J.O(await Request("/v2/printer/info?id="+printer));if(J.G(info,"id")!=printer||J.N(info,"device_status")!=1)throw new Exception("Drucker nicht online.");
+  var jobs=(await Jobs()).OfType<JsonObject>().Where(j=>J.G(j,"printer_id")==printer&&J.N(j,"print_status")==1).ToList();
+  if(jobs.Count!=1||J.G(jobs[0],"id")!=project)throw new Exception("Auftrag geändert oder bereits beendet.");
+  int busy=J.N(info,"is_printing"),pause=J.N(jobs[0],"pause");
+  int order=action switch{"pause" when busy==2&&pause==0=>2,"resume" when busy==3&&pause>0=>3,"stop" when busy==2||busy==3=>4,_=>throw new Exception("Aktion passt nicht zum Druckstatus.")};
+  var response=await Request("/work/operation/sendOrder",new(){["order_id"]=order,["printer_id"]=long.Parse(printer),["project_id"]=long.Parse(project),["data"]=null,["ams_info"]=null,["settings"]=null});
+  if(J.G(response,"msgid")=="")throw new Exception("Keine Auftragsquittung. Status am Drucker prüfen, nicht erneut senden.");
+ }
  public async Task<JsonArray> Jobs()=>J.A(await Request("/work/project/getProjects?page=1&limit=100"));
  public void Dispose()=>http.Dispose();
 }
