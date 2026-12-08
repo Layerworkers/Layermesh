@@ -218,3 +218,27 @@ test('web workspace uses HttpOnly sessions, respects membership and blocks cross
  assert.equal((await w('me','GET',undefined,friend)).status,401);
  const again=await w('password-login','POST',{username:'friend',verifier:'b'.repeat(64)});assert.equal(again.status,200);
 });
+
+test('owner explicitly imports saved inventory to a farm without replacing edits or sharing secrets',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const farm='farms/'+a.farm.id,inv=await r(farm+'/invites','POST',{role:'member'},a.session);
+ const friend=await r('join','POST',{name:'Friend',invite:inv.invite});
+ const data={spools:[{id:'FM-0001',name:'PLA Black',color:'#121212',total:1000,remain:750,tag:'private-tag'}],printers:[{name:'Kobra',type:'Kobra S1',cloudId:'123',slots:['FM-0001'],token:'secret'}],next:2};
+ assert.equal((await r('my/inventory','PUT',{revision:0,data},a.session)).status,200);
+ assert.equal((await r(farm+'/import-inventory','POST',{confirm:true,kinds:['spools','printers']},friend.session)).status,403);
+ assert.equal((await r(farm+'/import-inventory','POST',{confirm:false,kinds:['spools']},a.session)).status,400);
+ const added=await r(farm+'/import-inventory','POST',{confirm:true,kinds:['spools','printers']},a.session);
+ assert.equal(added.status,200);assert.equal(added.inserted,2);
+ const spools=await r(farm+'/records/spools','GET',undefined,friend.session), printers=await r(farm+'/records/printers','GET',undefined,friend.session);
+ assert.equal(spools.records[0].data.localCode,'FM-0001');assert.equal(spools.records[0].data.tag,undefined);
+ assert.equal(printers.records[0].data.cloudId,undefined);assert.equal(printers.records[0].data.token,undefined);
+ const roll=farm+'/records/spools/'+spools.records[0].id;
+ assert.equal((await r(roll,'PUT',{revision:1,data:{...spools.records[0].data,remain:600}},friend.session)).status,200);
+ assert.equal((await r(farm+'/import-inventory','POST',{confirm:true,kinds:['spools','printers']},a.session)).inserted,0);
+ assert.equal((await r(roll,'GET',undefined,a.session)).data.remain,600);
+ assert.equal((await r('my/inventory','GET',undefined,friend.session)).inventory,null);
+ assert.equal((await r(roll,'DELETE',{revision:2},friend.session)).status,200);
+ assert.equal((await r(farm+'/import-inventory','POST',{confirm:true,kinds:['spools']},a.session)).inserted,0);
+ assert.equal((await r(roll,'GET',undefined,a.session)).deleted,true);
+});
