@@ -355,6 +355,8 @@ public class MainActivity extends Activity {
      case "me":path="me";break;
      case "logout":path="logout";method="POST";break;
      case "farms":path="farms";break;
+     case "liveScan":path="my/live-scan";break;
+     case "sendScan":path="my/live-scan";method="POST";data=input;break;
      case "createFarm":path="farms";method="POST";data=input;break;
      case "invite":path="farms/"+meshId(input.getString("farm"))+"/invites";method="POST";data=new JSONObject().put("role","member");break;
      case "tutorials":path="tutorials";token=null;break;
