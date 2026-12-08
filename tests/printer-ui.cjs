@@ -75,3 +75,12 @@ assert.equal(evalProgress({cloudId:'123'},{online:1,busy:2,progress:101}).percen
 progressContext.jobsError=true;assert.equal(evalProgress({cloudId:'123'},{online:1,busy:2}).percent,null);
 progressContext.jobsError=false;progressContext.printJobsAt=Date.now()-120000;assert.equal(evalProgress({cloudId:'123'},{online:1,busy:2}).percent,null);
 console.log('Print progress per printer, zero, offline, idle, invalid and stale job cases passed');
+
+const controlContext=vm.createContext({printJobs:[{printer_id:'123',id:'987',print_status:1}],printJobsAt:Date.now(),jobsError:false});
+vm.runInContext(section('function currentControlJob','function printerCard'),controlContext);
+assert.equal(vm.runInContext("currentControlJob({cloudId:'123'},{online:1,busy:2}).id",controlContext),'987');
+assert.equal(vm.runInContext("currentControlJob({cloudId:'456'},{online:1,busy:2})",controlContext),null);
+assert.equal(vm.runInContext("currentControlJob({cloudId:'123'},{online:1,busy:1})",controlContext),null);
+controlContext.printJobsAt=Date.now()-120000;assert.equal(vm.runInContext("currentControlJob({cloudId:'123'},{online:1,busy:2})",controlContext),null);
+assert(h.includes("library:modelLibrary"));assert(h.includes("openLibraryFile"));assert(h.includes("libraryPreview"));
+console.log('Active print job ownership, stale control state and model library wiring passed');
