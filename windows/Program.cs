@@ -30,6 +30,21 @@ sealed class Store {
  public string Get(string name){try{return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(Path.Combine(Root,name+".bin")),null,DataProtectionScope.CurrentUser));}catch{return "";}}
  public void Put(string name,string value){var p=Path.Combine(Root,name+".bin");if(value==""){File.Delete(p);return;}var tmp=p+".tmp";File.WriteAllBytes(tmp,ProtectedData.Protect(Encoding.UTF8.GetBytes(value),null,DataProtectionScope.CurrentUser));File.Move(tmp,p,true);}
 }
+static class VendorVault {
+ static byte[] Aad(string id)=>Encoding.UTF8.GetBytes("layer-mesh:anycubic:v1:"+id);
+ public static string Derive(string id,string password)=>Convert.ToBase64String(Rfc2898DeriveBytes.Pbkdf2(password,Aad(id),600000,HashAlgorithmName.SHA256,32));
+ public static string Encrypt(string id,string key,string raw){
+  var iv=RandomNumberGenerator.GetBytes(12);var plain=Encoding.UTF8.GetBytes(raw);var cipher=new byte[plain.Length];var tag=new byte[16];
+  using var aes=new AesGcm(Convert.FromBase64String(key),16);aes.Encrypt(iv,plain,cipher,tag,Aad(id));
+  return "v1."+Convert.ToBase64String(iv)+"."+Convert.ToBase64String(cipher.Concat(tag).ToArray());
+ }
+ public static string Decrypt(string id,string key,string envelope){
+  var p=envelope.Split('.');if(p.Length!=3||p[0]!="v1")throw new Exception("Sitzungsformat ungültig.");
+  var iv=Convert.FromBase64String(p[1]);var data=Convert.FromBase64String(p[2]);if(iv.Length!=12||data.Length<16)throw new Exception("Sitzungsdaten ungültig.");
+  var plain=new byte[data.Length-16];using var aes=new AesGcm(Convert.FromBase64String(key),16);
+  aes.Decrypt(iv,data.AsSpan(0,plain.Length),data.AsSpan(plain.Length),plain,Aad(id));return Encoding.UTF8.GetString(plain);
+ }
+}
 sealed class MeshApi:IDisposable {
  readonly Store store;readonly HttpClient http=new(new HttpClientHandler{AllowAutoRedirect=false}){BaseAddress=new Uri("https://layermesh-cloud.mio-raphael.workers.dev/v1/"),Timeout=TimeSpan.FromSeconds(20),MaxResponseContentBufferSize=2*1024*1024};
  string session;
@@ -55,7 +70,8 @@ sealed class MeshApi:IDisposable {
     string proof=await Task.Run(()=>Convert.ToHexString(Rfc2898DeriveBytes.Pbkdf2(p,Encoding.UTF8.GetBytes("layer-mesh:password:v1:"+u),600000,HashAlgorithmName.SHA256,32)).ToLowerInvariant());
     var data=Copy("name","invite","loginKey");data["username"]=u;data["verifier"]=proof;
     var result=await Call(action=="register"?"register":action=="linkCredentials"?"link-credentials":"password-login","POST",data,action!="linkCredentials");
-    session=J.G(result,"session");if(!Regex.IsMatch(session,@"^fms_[a-f0-9]{64}$"))throw new Exception("Sitzung fehlt.");store.Put("session",session);result.Remove("session");return result;
+    session=J.G(result,"session");if(!Regex.IsMatch(session,@"^fms_[a-f0-9]{64}$"))throw new Exception("Sitzung fehlt.");store.Put("session",session);
+    var owner=J.Id(result["user"],"id");store.Put("vault_key_"+owner,await Task.Run(()=>VendorVault.Derive(owner,p)));result.Remove("session");return result;
    }
    case "logout":try{return await Call("logout","POST");}finally{session="";store.Put("session","");}
    case "farms":return await Call("farms");
@@ -86,6 +102,8 @@ sealed class MeshApi:IDisposable {
    default:throw new Exception("Diese Aktion ist auf Windows noch nicht verfügbar.");
   }
  }
+ public Task<JsonObject> GetVault()=>Call("my/vendor-vault");
+ public Task<JsonObject> PutVault(int revision,string? envelope)=>Call("my/vendor-vault","PUT",new(){["revision"]=revision,["envelope"]=envelope});
  public void Dispose()=>http.Dispose();
 }
 sealed class MeshWindow:Form {
@@ -94,7 +112,7 @@ sealed class MeshWindow:Form {
  readonly System.Windows.Forms.Timer timer=new(){Interval=60000};
  Vendor? vendor;string account="";bool refreshing,printing,decoding;int generation;DateTime lastPrint=DateTime.MinValue;
  CoreWebView2Environment? environment;
- public MeshWindow(){Text="Layer Mesh";Width=1440;Height=900;MinimumSize=new Size(850,600);BackColor=Color.FromArgb(23,37,45);Controls.Add(web);api=new(store);Shown+=async(_,_)=>await Init();timer.Tick+=async(_,_)=>await RefreshVendor();FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();api.Dispose();vendor?.Dispose();};}
+ public MeshWindow(){Text="Layer Mesh";Width=1440;Height=900;MinimumSize=new Size(850,600);BackColor=Color.FromArgb(23,37,45);Controls.Add(web);api=new(store);Shown+=async(_,_)=>await Init();timer.Tick+=async(_,_)=>{await SyncVault();await RefreshVendor();};FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();api.Dispose();vendor?.Dispose();};}
  static string Resource(string name){using var s=typeof(MeshWindow).Assembly.GetManifestResourceStream(name)??throw new Exception("Ressource fehlt.");using var r=new StreamReader(s);return r.ReadToEnd();}
  async Task Init(){try{
   string folder=Path.Combine(store.Root,"ui");Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"index.html"),Resource("LayerMesh.index.html").Replace("const liveScanDevice='android_'","const liveScanDevice='windows_'").Replace("if(printRelayBusy||","if(window.FarmAndroid?.desktop||printRelayBusy||").Replace("Live-Scan vom PC","Live-Scan vom anderen Gerät"),Encoding.UTF8);
@@ -115,11 +133,11 @@ sealed class MeshWindow:Form {
  Task Callback(string name,params object?[] args)=>JS(name+"("+string.Join(",",args.Select(a=>JsonSerializer.Serialize(a)))+")");
  void Open(string url){if(Uri.TryCreate(url,UriKind.Absolute,out var u)&&u.Scheme=="https"&&string.IsNullOrEmpty(u.UserInfo))Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});}
  string VendorKey=>"vendor_"+account;
- async Task SetAccount(string id){if(id==account)return;generation++;CloseCamera();vendor=null;timer.Stop();account=id;await Callback("desktopAccount",id);}
+ async Task SetAccount(string id){if(id==account)return;generation++;CloseCamera();vendor=null;timer.Stop();account=id;await Callback("desktopAccount",id);if(id!="")timer.Start();}
  async Task Message(string raw){
   string m="",id="";try{if(raw.Length>7_000_000)return;var message=J.O(JsonNode.Parse(raw));m=J.G(message,"method");var a=J.A(message["args"]);string Arg(int i)=>i<a.Count?J.S(a[i]):"";
    if(m=="mesh"){id=Arg(0);if(!Regex.IsMatch(id,@"^\d{1,12}$"))return;string action=Arg(1);var result=await api.Dispatch(action,J.O(JsonNode.Parse(Arg(2))));
-    if(action=="me")await SetAccount(J.G(result,"id"));else if(action=="logout")await SetAccount("");
+    if(action=="me")await SetAccount(J.Id(result,"id"));else if(action=="logout")await SetAccount("");
     await Callback("meshResult",id,result.ToJsonString());return;}
    if(m=="ready")return;
    if(m=="openUpdates"||m=="checkUpdates"){Open("https://github.com/Layerworkers/Layermesh/releases");return;}
@@ -129,11 +147,11 @@ sealed class MeshWindow:Form {
    if(m=="openCamera"){if(MessageBox.Show(this,"Externen HTTPS-Kameralink öffnen?","Kamera",MessageBoxButtons.YesNo)==DialogResult.Yes)Open(Arg(0));return;}
    if(account=="")throw new Exception("Bitte zuerst anmelden.");
    switch(m){
-    case "restoreVendor":await RestoreVendor();break;
+    case "restoreVendor":await SyncVault();if(vendor==null)await RestoreVendor();break;
     case "loginCloud":await LoginVendor();break;
     case "configureCloud":await ConfigureVendor();break;
-    case "refreshCloud":if(vendor==null)await LoginVendor();else await RefreshVendor();break;
-    case "disconnectCloud":generation++;CloseCamera();vendor=null;timer.Stop();store.Put(VendorKey,"");await Callback("cloudDisconnected");break;
+    case "refreshCloud":await SyncVault();if(vendor==null)await LoginVendor();else await RefreshVendor();break;
+    case "disconnectCloud":generation++;CloseCamera();vendor=null;store.Put(VendorKey,"");await Callback("cloudDisconnected");await SyncVault(revoke:true);break;
     case "listCloudFiles":await Callback("filesResult",int.Parse(Arg(0)),(await RequireVendor().Files(int.Parse(Arg(0)))).ToJsonString());break;
     case "cloudFileDetail":await Callback("fileDetailResult",(await RequireVendor().Details(Arg(0))).ToJsonString());break;
     case "prepareCloudPrint":await Print(Arg(0),Arg(1),J.A(JsonNode.Parse(Arg(2))),Arg(3)=="true");break;
@@ -150,11 +168,29 @@ sealed class MeshWindow:Form {
   }catch(Exception e){string error=e.Message;switch(m){case "mesh":if(id!="")await Callback("meshResult",id,new JsonObject{["error"]=error}.ToJsonString());break;case "listCloudFiles":await Callback("filesError",error);break;case "cloudFileDetail":await Callback("fileDetailError",error);break;case "refreshPrintJobs":await Callback("printJobsError");break;case "cloudCamera":await Callback("cameraClosed",cameraId);await Notice(error);break;case "decodeQr":await Callback("desktopQrResult","");break;default:await Notice(error);break;}}
  }
  Vendor RequireVendor()=>vendor??throw new Exception("Anycubic-Konto am PC einmal verbinden (Drucker → Anycubic verbinden).");
+ readonly System.Threading.SemaphoreSlim vaultLock=new(1,1);
+ async Task SyncVault(bool publish=false,bool revoke=false){
+  if(account=="")return;await vaultLock.WaitAsync();var id=account;int g=generation;
+  try{
+   if(id=="")return;
+   var key=store.Get("vault_key_"+id);if(key==""){if(publish||revoke)await Notice("Für die gemeinsame Sitzung einmal bei Layer Mesh neu anmelden.");return;}
+   var remote=await api.GetVault();if(account!=id||g!=generation)return;
+   int revision=J.N(remote,"revision",0);var known=store.Get("vault_revision_"+id);var local=store.Get("vendor_"+id);
+   if(revoke||publish&&local!=""||revision==0&&local!=""){
+    var result=await api.PutVault(revision,revoke?null:VendorVault.Encrypt(id,key,local));if(account==id)store.Put("vault_revision_"+id,J.G(result,"revision"));return;
+   }
+   if(revision==0||revision.ToString()==known)return;
+   if(remote["envelope"]==null){store.Put("vendor_"+id,"");store.Put("vault_revision_"+id,revision.ToString());generation++;CloseCamera();vendor=null;await Callback("cloudDisconnected");return;}
+   var raw=VendorVault.Decrypt(id,key,J.G(remote,"envelope"));var r=J.O(JsonNode.Parse(raw));
+   if(J.G(r,"token").Length<20||!Regex.IsMatch(J.G(r,"app"),@"^[A-Za-z0-9]{32}$")||!Regex.IsMatch(J.G(r,"secret"),@"^[A-Za-z0-9]{32}$"))throw new Exception("Sitzungsdaten ungültig.");
+   store.Put("vendor_"+id,raw);store.Put("vault_revision_"+id,revision.ToString());generation++;CloseCamera();vendor=null;await RestoreVendor();
+  }catch{if(publish||revoke)await Notice("Gemeinsame Anycubic-Sitzung nicht bestätigt. Server oder Layer-Mesh-Anmeldung prüfen.");}finally{vaultLock.Release();}
+ }
  async Task RestoreVendor(){try{var raw=store.Get(VendorKey);if(raw=="")return;var j=J.O(JsonNode.Parse(raw));vendor=new Vendor(J.G(j,"app"),J.G(j,"secret"),J.G(j,"token"));await RefreshVendor();}catch{await Callback("cloudFailure","Gespeicherte Anycubic-Verbindung nicht verfügbar.");}}
  async Task ConnectVendor(string token,string app="",string secret=""){
   var owner=account;int g=++generation;await Callback("cloudLoading");
   try{if(app==""){(app,secret)=await Vendor.Discover();}var c=new Vendor(app,secret,token);var rows=await c.Read(true);if(g!=generation||owner!=account){c.Dispose();return;}
-   vendor?.Dispose();vendor=c;store.Put(VendorKey,new JsonObject{["app"]=app,["secret"]=secret,["token"]=token}.ToJsonString());await Callback("cloudResult",rows.ToJsonString());timer.Start();await RefreshJobs(c,g);
+   vendor?.Dispose();vendor=c;store.Put(VendorKey,new JsonObject{["app"]=app,["secret"]=secret,["token"]=token}.ToJsonString());await Callback("cloudResult",rows.ToJsonString());timer.Start();await SyncVault(publish:true);await RefreshJobs(c,g);
   }catch(Exception e){if(g==generation)await Callback("cloudFailure",e.Message);}
  }
  async Task RefreshJobs(Vendor c,int g){try{var jobs=await c.Jobs();if(g==generation)await Callback("printJobsResult",jobs.ToJsonString());}catch{if(g==generation)await Callback("printJobsError");}}
