@@ -1707,14 +1707,30 @@ function relayOpenPending(){
  if(!state.printers.some(p=>String(p.cloudId||'')===r.printer)){notify('PC-Drucker ist auf diesem Handy nicht verbunden.');return}
  filesState.printer=r.printer;selectPrintFile(r.file);
 }
+let webLiveBusy=false,webLiveLast=0;
+async function publishWebLive(force=false){
+ if(!meshUser||webLiveBusy||document.hidden||(!force&&Date.now()-webLiveLast<25000))return;
+ webLiveBusy=true;webLiveLast=Date.now();
+ try{
+  const fresh=cloudState.connected&&!cloudState.error&&Date.now()-Number(cloudState.time)<90000;
+  const rows=fresh?state.printers.filter(p=>p.cloudId).map(p=>{
+   const live=connectedRow(p);if(!live)return null;
+   const d=printerProgressData(p,live),job=currentControlJob(p,live);
+   return {id:String(p.cloudId),name:p.name,model:live.model||p.type,online:live.online,busy:live.busy,nozzle:live.nozzle,bed:live.bed,progress:d?.percent,remainingMinutes:d?.minutes,jobName:d?.name,project:job?String(job.id):undefined};
+  }).filter(Boolean).slice(0,100):[];
+  await meshCall('printerLive',{rows});
+ }catch{}finally{webLiveBusy=false}
+}
 async function printRelayPoll(){
  if(printRelayBusy||!meshUser||document.hidden||$('#dialog')?.open||!cloudState.connected||cloudState.error||filesState.detailBusy||filesState.busy)return;
  printRelayBusy=true;let account=meshUser.id;
  try{
   let j=await meshCall('printRelay'),r=j.request;if(meshUser?.id!==account||!r||$('#dialog')?.open)return;
-  if(r.kind==='prepare'&&!state.printers.some(p=>String(p.cloudId||'')===r.printer))return;
+  if(['prepare','control'].includes(r.kind)&&!state.printers.some(p=>String(p.cloudId||'')===r.printer))return;
+  if(r.kind==='control'){const p=state.printers.find(p=>String(p.cloudId)===r.printer),j=currentControlJob(p,connectedRow(p));if(!j||String(j.id)!==r.project)return;}
   let ack=await meshCall('writePrintRelay',{action:'ack',id:r.id});if(!ack.claimed||meshUser?.id!==account)return;
   if(r.kind==='refresh'){loadFiles(1);return}
+  if(r.kind==='control'){if(['pause','resume','stop'].includes(r.command))FarmAndroid.controlPrint(r.printer,r.project,r.command);else if(['fan','speed','light'].includes(r.command))FarmAndroid.printerSetting(r.printer,r.project,r.command);return}
   if(r.kind==='prepare'&&confirm('Layer Mesh am PC möchte eine Druckdatei vorbereiten. Jetzt auf dem Handy öffnen? Der Druck startet erst nach deiner Bestätigung.')){printRelayPending=r;go('files');relayOpenPending()}
  }catch{}finally{printRelayBusy=false}
 }
@@ -1936,5 +1952,5 @@ function calcUpdate(){if(!$('#calcResult'))return;let n=id=>Math.max(0,Number($(
 $('#brandIcon').innerHTML=I('cubes');$('#menuIcon').innerHTML=I('bars');theme();page='account';render();
 
 $('#dialog').addEventListener('close',()=>{if(pendingNfc){let value=pendingNfc;pendingNfc=null;setTimeout(()=>handleNfc(...value),100)}});
-if(window.FarmAndroid?.ready){FarmAndroid.ready();meshBoot();refreshLocal();setInterval(()=>{if(!document.hidden&&page==='shared'&&!meshBusy&&!meshWriteBusy&&!$('#dialog')?.open)meshReadShared(true)},120000);setInterval(()=>{if(!document.hidden)refreshLocal()},60000);setInterval(liveScanPoll,4000);setInterval(printRelayPoll,8000);setInterval(()=>{if(!document.hidden)inventorySync()},15000)}
+if(window.FarmAndroid?.ready){FarmAndroid.ready();meshBoot();refreshLocal();setInterval(()=>{if(!document.hidden&&page==='shared'&&!meshBusy&&!meshWriteBusy&&!$('#dialog')?.open)meshReadShared(true)},120000);setInterval(()=>{if(!document.hidden)refreshLocal()},60000);setInterval(liveScanPoll,4000);setInterval(printRelayPoll,8000);setInterval(publishWebLive,15000);setInterval(()=>{if(!document.hidden)inventorySync()},15000)}
 </script></body></html>
