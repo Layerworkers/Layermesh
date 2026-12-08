@@ -23,12 +23,22 @@ public class MainActivity extends Activity {
   WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   web.setWebViewClient(new WebViewClient(){
    @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return !HOME.equals(r.getUrl().toString());}
-   @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){String a=r.getUrl().getScheme();if("http".equalsIgnoreCase(a)||"https".equalsIgnoreCase(a))return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));return null;}
+   @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){String a=r.getUrl().getScheme();if("GET".equals(r.getMethod())&&!CloudPrint.thumbnailUrl(r.getUrl().toString()).isEmpty())return modelThumbnail(r.getUrl().toString());if("http".equalsIgnoreCase(a)||"https".equalsIgnoreCase(a))return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));return null;}
   });
   web.setWebChromeClient(new WebChromeClient(){@Override public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> cb,FileChooserParams p){if(chooser!=null)chooser.onReceiveValue(null);chooser=cb;try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),PICK);}catch(Exception e){chooser.onReceiveValue(null);chooser=null;}return true;}});
   web.addJavascriptInterface(new Bridge(),"FarmAndroid");nfc=NfcAdapter.getDefaultAdapter(this);web.loadUrl(HOME);
   nfcReceiver=new android.content.BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(foreground&&loginDialog==null)enableNfc(false);}};
   android.content.IntentFilter filter=new android.content.IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED);if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(nfcReceiver,filter,Context.RECEIVER_EXPORTED);else registerReceiver(nfcReceiver,filter);
+ }
+ private WebResourceResponse modelThumbnail(String url){
+  java.net.HttpURLConnection c=null;
+  try{
+   c=(java.net.HttpURLConnection)new java.net.URL(url).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(5000);
+   c.setRequestProperty("Accept","image/png,image/jpeg,image/webp");String type=c.getContentType();
+   if(c.getResponseCode()!=200||type==null||!Arrays.asList("image/png","image/jpeg","image/webp").contains(type.toLowerCase(java.util.Locale.ROOT))||c.getContentLength()>1500000)throw new IOException();
+   ByteArrayOutputStream data=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(data.size()+n>1500000)throw new IOException();data.write(b,0,n);}}
+   return new WebResourceResponse(type,null,new ByteArrayInputStream(data.toByteArray()));
+  }catch(Exception e){return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));}finally{if(c!=null)c.disconnect();}
  }
  void js(String s){runOnUiThread(()->web.evaluateJavascript(s,null));}
  void notice(String s){js("notify("+JSONObject.quote(s)+")");}
@@ -175,12 +185,13 @@ public class MainActivity extends Activity {
   meshExecutor.execute(()->{if(id.equals(vendorAccount))syncVendorVault(true,false);});
  }
  // Only encrypted envelopes cross the Layer Mesh server. No Anycubic token enters JavaScript.
+ private void vendorStatus(String id,String message){if(id.equals(vendorAccount))js("vendorSyncStatus("+JSONObject.quote(message)+")");}
  private void syncVendorVault(boolean publish,boolean revoke){
   String id=vendorAccount;if(id.isEmpty())return;
   try{
    String session=secrets.get("layermesh_session"),key=secrets.get(vaultKey(id));
    if(session==null)return;
-   if(key==null){if(publish||revoke)notice("Für die geräteübergreifende Anycubic-Verbindung einmal bei Layer Mesh neu anmelden.");return;}
+   if(key==null){vendorStatus(id,"Gemeinsame Anmeldung: Schlüssel fehlt. Einmal bei Layer Mesh ab- und wieder anmelden.");if(publish||revoke)notice("Für die geräteübergreifende Anycubic-Verbindung einmal bei Layer Mesh neu anmelden.");return;}
    if(!publish&&!revoke&&System.currentTimeMillis()-vaultChecked<20000)return;
    vaultChecked=System.currentTimeMillis();
    JSONObject remote=meshHttp("my/vendor-vault","GET",null,session);
@@ -189,18 +200,19 @@ public class MainActivity extends Activity {
    if(revoke||publish&&local!=null||revision==0&&local!=null){
     Object envelope=revoke?JSONObject.NULL:VendorVault.encrypt(id,key,local);
     JSONObject result=meshHttp("my/vendor-vault","PUT",new JSONObject().put("revision",revision).put("envelope",envelope),session);
-    secrets.put(vaultRevisionKey(id),Long.toString(result.getLong("revision")));return;
+    secrets.put(vaultRevisionKey(id),Long.toString(result.getLong("revision")));vendorStatus(id,revoke?"Gemeinsame Sitzung getrennt.":"Gemeinsame Sitzung verschlüsselt gespeichert.");return;
    }
-   if(revision==0||Long.toString(revision).equals(known))return;
+   if(revision==0){vendorStatus(id,"Keine Anycubic-Sitzung im Layer-Mesh-Konto gespeichert.");return;}
+   if(Long.toString(revision).equals(known)){vendorStatus(id,remote.isNull("envelope")?"Gemeinsame Sitzung getrennt.":"Gemeinsame Sitzung synchronisiert.");return;}
    if(remote.isNull("envelope")){
     secrets.remove(vaultRecordKey(id));secrets.remove("anycubic");secrets.put(vaultRevisionKey(id),Long.toString(revision));
-    runOnUiThread(()->{if(id.equals(vendorAccount))clearVendorUi();});return;
+    vendorStatus(id,"Gemeinsame Sitzung getrennt.");runOnUiThread(()->{if(id.equals(vendorAccount))clearVendorUi();});return;
    }
    String raw=VendorVault.decrypt(id,key,remote.getString("envelope"));JSONObject r=new JSONObject(raw);
    if(r.getString("token").length()<20||!r.getString("app").matches("[A-Za-z0-9]{32}")||!r.getString("secret").matches("[A-Za-z0-9]{32}"))throw new IOException("Sitzungsdaten ungültig.");
    secrets.put(vaultRecordKey(id),raw);secrets.put("anycubic",raw);secrets.put(vaultRevisionKey(id),Long.toString(revision));
-   runOnUiThread(()->{if(id.equals(vendorAccount)){clearVendorUi();restoreSession(false);}});
-  }catch(Exception e){if(publish||revoke)notice("Gemeinsame Anycubic-Sitzung nicht bestätigt. Server oder Layer-Mesh-Anmeldung prüfen.");}
+   vendorStatus(id,"Gemeinsame Sitzung übernommen; Anycubic wird geprüft.");runOnUiThread(()->{if(id.equals(vendorAccount)){clearVendorUi();restoreSession(false);}});
+  }catch(Exception e){vendorStatus(id,"Gemeinsame Sitzung nicht abrufbar. Cloudflare-Worker, Internet oder Layer-Mesh-Anmeldung prüfen.");if(publish||revoke)notice("Gemeinsame Anycubic-Sitzung nicht bestätigt. Server oder Layer-Mesh-Anmeldung prüfen.");}
  }
  private void connectBrowserToken(String token,boolean store){
     int g=++generation;busy=true;cloud=null;js("cloudLoading()");new Thread(()->{
@@ -221,7 +233,7 @@ public class MainActivity extends Activity {
       String saved=secrets.get("anycubic");
       if(saved!=null){
         JSONObject record=new JSONObject(saved);String token=record.getString("token");
-        if("manual".equals(record.optString("mode"))){
+        if(record.has("app")&&record.has("secret")){
           cloud=new CloudReader(record.getString("app"),record.getString("secret"),token);generation++;refresh(true);
         }else connectBrowserToken(token,false);
         return;
@@ -299,8 +311,8 @@ public class MainActivity extends Activity {
       runOnUiThread(()->{
         checkingUpdate=false;
         if(release==null){new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Release-Prüfung fehlgeschlagen: "+(failure==null?"Unbekannter Fehler":failure)).setNegativeButton("Schließen",null).setPositiveButton("Releases öffnen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/releases")).show();return;}
-        if(ReleaseInfo.newer(release.version,"1.0.15"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
-        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.15\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
+        if(ReleaseInfo.newer(release.version,"1.0.16"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
+        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.16\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
       });
     },"FarmUpdates").start();
  }
@@ -475,6 +487,35 @@ public class MainActivity extends Activity {
  @JavascriptInterface public void mesh(String id,String action,String payload){meshRequest(id,action,payload);}
  @JavascriptInterface public void openAccountRecovery(){runOnUiThread(()->external("https://layermesh-cloud.mio-raphael.workers.dev/recover"));}
  @JavascriptInterface public void openMeshAdmin(){runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://layermesh-cloud.mio-raphael.workers.dev/admin")));}catch(Exception e){notice("Browser nicht verfügbar.");}});}
+ @JavascriptInterface public void controlPrint(String printer,String project,String action){runOnUiThread(()->{
+  if(cloud==null||printBusy||!foreground||vendorAccount.isEmpty()||!Arrays.asList("pause","resume","stop").contains(action)){notice("Druckersteuerung gerade nicht verfügbar.");return;}
+  CloudReader c=cloud;int g=generation;
+  String label=action.equals("pause")?"Pausieren":action.equals("resume")?"Fortsetzen":"Abbrechen";
+  new AlertDialog.Builder(MainActivity.this).setTitle("Druck "+label.toLowerCase(java.util.Locale.ROOT)+"?").setMessage(action.equals("stop")?"Der laufende Druck wird endgültig abgebrochen.":"Nur ausführen, wenn die Situation am Drucker sicher ist.").setNegativeButton("Zurück",null).setPositiveButton(label,(d,w)->{
+   if(printBusy||g!=generation||!foreground)return;printBusy=true;
+   new Thread(()->{try{c.controlPrint(printer,project,action);runOnUiThread(()->{printBusy=false;if(g==generation){notice("Befehl gesendet. Druckerstatus prüfen.");refresh(false);pollJobs();}});}catch(Exception e){runOnUiThread(()->{printBusy=false;if(g==generation)notice(e instanceof IOException?e.getMessage():"Druckerbefehl nicht bestätigt.");});}},"FarmControl").start();
+  }).show();
+ });}
+ @JavascriptInterface public void printerSetting(String printer,String project,String kind){runOnUiThread(()->{
+  if(cloud==null||printBusy||!foreground||vendorAccount.isEmpty()||!Arrays.asList("fan","speed","light").contains(kind)){notice("Einstellung gerade nicht verfügbar.");return;}
+  CloudReader c=cloud;int g=generation;printBusy=true;
+  new Thread(()->{try{
+   JSONArray options=c.settingChoices(printer,project,kind);
+   String[] names=new String[options.length()];int[] values=new int[options.length()];
+   for(int i=0;i<options.length();i++){names[i]=options.getJSONObject(i).getString("label");values[i]=options.getJSONObject(i).getInt("value");}
+   runOnUiThread(()->{printBusy=false;if(g!=generation||!foreground)return;
+    String title=kind.equals("fan")?"Bauteillüfter":kind.equals("speed")?"Druckgeschwindigkeit":"Beleuchtung";
+    new AlertDialog.Builder(MainActivity.this).setTitle(title+" (Beta)").setItems(names,(d,i)->{
+     if(g!=generation||printBusy||!foreground)return;
+     new AlertDialog.Builder(MainActivity.this).setTitle(names[i]+" anwenden?").setMessage("Der Befehl wird an den ausgewählten Drucker gesendet. Drucker und Material vor der Änderung prüfen.").setNegativeButton("Zurück",null).setPositiveButton("Anwenden",(dd,w)->{
+      if(g!=generation||printBusy||!foreground)return;printBusy=true;
+      new Thread(()->{try{c.applySetting(printer,project,kind,values[i]);runOnUiThread(()->{printBusy=false;if(g==generation){notice("Befehl gesendet. Tatsächlichen Druckerstatus prüfen.");refresh(false);pollJobs();}});}catch(Exception e){runOnUiThread(()->{printBusy=false;if(g==generation)notice(e instanceof IOException?e.getMessage():"Einstellung nicht bestätigt.");});}},"FarmSetting").start();
+     }).show();
+    }).setNegativeButton("Schließen",null).show();
+   });
+  }catch(Exception e){runOnUiThread(()->{printBusy=false;if(g==generation)notice(e instanceof IOException?e.getMessage():"Einstellungen nicht verfügbar.");});}},"FarmSettingCheck").start();
+ });}
+ @JavascriptInterface public void openModelCatalog(String source){runOnUiThread(()->external("makerworld".equals(source)?"https://makerworld.com/de":"https://www.makeronline.com/en"));}
  @JavascriptInterface public void listCloudFiles(int page){runOnUiThread(()->fileList(page));}
  @JavascriptInterface public void cloudFileDetail(String id){runOnUiThread(()->fileDetail(id));}
  @JavascriptInterface public void prepareCloudPrint(String printer,String file,String mapping,boolean verified){runOnUiThread(()->prepareStart(printer,file,mapping,verified));}

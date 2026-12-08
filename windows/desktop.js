@@ -28,7 +28,7 @@
  writeNfc:()=>notify('NFC-Tags bitte mit dem Handy beschreiben.'),
  positionCamera:(...args)=>send('positionCamera',...args),
  };
- for(const name of ['loginCloud','configureCloud','refreshCloud','disconnectCloud','openCloud','openOfficialApp','openCamera','cloudCamera','closeCloudCamera','listCloudFiles','cloudFileDetail','prepareCloudPrint','refreshPrintJobs','openUpdates','openBuilds','checkUpdates','openMeshAdmin','saveFile','savePng','configureLocal','pollLocal','removeLocal','chooseBackup'])bridge[name]=(...args)=>send(name,...args);
+ for(const name of ['loginCloud','configureCloud','refreshCloud','disconnectCloud','openCloud','openOfficialApp','openCamera','cloudCamera','closeCloudCamera','listCloudFiles','cloudFileDetail','prepareCloudPrint','controlPrint','printerSetting','openModelCatalog','refreshPrintJobs','openUpdates','openBuilds','checkUpdates','openMeshAdmin','saveFile','savePng','configureLocal','pollLocal','removeLocal','chooseBackup'])bridge[name]=(...args)=>send(name,...args);
  window.FarmAndroid=bridge;
  window.desktopAccount=(id)=>{
   if(id===account)return;
@@ -42,7 +42,7 @@
  window.desktopQrResult=code=>{qrBusy=false;if(!code||!cam)return;stopCam();const v=document.querySelector('#video');if(v)v.style.display='none';const control=document.querySelector('#camControl');if(control)control.innerHTML='';findScan(code)};
  window.desktopBackup=raw=>applyBackup(raw,'Windows-Sicherung');
  document.addEventListener('DOMContentLoaded',()=>{
-  document.querySelector('.sidefoot div:last-child').textContent='Desktop · 1.0.15';
+  document.querySelector('.sidefoot div:last-child').textContent='Desktop · 1.0.16';
   const style=document.createElement('style');style.textContent='.content{max-width:1700px}.side{scrollbar-width:thin} @media(min-width:1350px){.printergrid{grid-template-columns:repeat(3,minmax(0,1fr))}}';document.head.append(style);
  });
 })();

@@ -110,9 +110,10 @@ sealed class MeshWindow:Form {
  const string Home="https://layermesh.local/index.html";
  readonly Store store=new();readonly MeshApi api;readonly WebView2 web=new(){Dock=DockStyle.Fill};
  readonly System.Windows.Forms.Timer timer=new(){Interval=60000};
+ readonly HttpClient thumbnails=new(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(6)};
  Vendor? vendor;string account="";bool refreshing,printing,decoding;int generation;DateTime lastPrint=DateTime.MinValue;
  CoreWebView2Environment? environment;
- public MeshWindow(){Text="Layer Mesh";Width=1440;Height=900;MinimumSize=new Size(850,600);BackColor=Color.FromArgb(23,37,45);Controls.Add(web);api=new(store);Shown+=async(_,_)=>await Init();timer.Tick+=async(_,_)=>{await SyncVault();await RefreshVendor();};FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();api.Dispose();vendor?.Dispose();};}
+ public MeshWindow(){Text="Layer Mesh";Width=1440;Height=900;MinimumSize=new Size(850,600);BackColor=Color.FromArgb(23,37,45);Controls.Add(web);api=new(store);Shown+=async(_,_)=>await Init();timer.Tick+=async(_,_)=>{await SyncVault();await RefreshVendor();};FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();api.Dispose();thumbnails.Dispose();vendor?.Dispose();};}
  static string Resource(string name){using var s=typeof(MeshWindow).Assembly.GetManifestResourceStream(name)??throw new Exception("Ressource fehlt.");using var r=new StreamReader(s);return r.ReadToEnd();}
  async Task Init(){try{
   string folder=Path.Combine(store.Root,"ui");Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"index.html"),Resource("LayerMesh.index.html").Replace("const liveScanDevice='android_'","const liveScanDevice='windows_'").Replace("if(printRelayBusy||","if(window.FarmAndroid?.desktop||printRelayBusy||").Replace("Live-Scan vom PC","Live-Scan vom anderen Gerät"),Encoding.UTF8);
@@ -123,7 +124,20 @@ sealed class MeshWindow:Form {
   core.NavigationStarting+=(_,e)=>{if(e.Uri!=Home)e.Cancel=true;};
   core.NewWindowRequested+=(_,e)=>e.Handled=true;
   core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
-  core.WebResourceRequested+=(_,e)=>{if(!e.Request.Uri.StartsWith("https://layermesh.local/",StringComparison.Ordinal)&&!e.Request.Uri.StartsWith("blob:",StringComparison.Ordinal)&&!e.Request.Uri.StartsWith("data:",StringComparison.Ordinal))e.Response=environment.CreateWebResourceResponse(new MemoryStream(),403,"Blocked","");};
+  core.WebResourceRequested+=async(_,e)=>{
+   if(e.Request.Uri.StartsWith("https://layermesh.local/",StringComparison.Ordinal)||e.Request.Uri.StartsWith("blob:",StringComparison.Ordinal)||e.Request.Uri.StartsWith("data:",StringComparison.Ordinal))return;
+   var d=e.GetDeferral();
+   try{
+    if(e.ResourceContext!=CoreWebView2WebResourceContext.Image||e.Request.Method!="GET"||!Vendor.ThumbnailAllowed(e.Request.Uri))throw new Exception();
+    using var req=new HttpRequestMessage(HttpMethod.Get,e.Request.Uri);
+    using var res=await thumbnails.SendAsync(req,HttpCompletionOption.ResponseHeadersRead);
+    string type=res.Content.Headers.ContentType?.MediaType??"";
+    if(res.StatusCode!=HttpStatusCode.OK||!new[]{"image/png","image/jpeg","image/webp"}.Contains(type)||res.Content.Headers.ContentLength>1500000)throw new Exception();
+    using var stream=await res.Content.ReadAsStreamAsync();using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(5));var result=new MemoryStream();var buf=new byte[8192];int n;
+    while((n=await stream.ReadAsync(buf.AsMemory(),cts.Token))>0){if(result.Length+n>1500000){result.Dispose();throw new Exception();}result.Write(buf,0,n);}
+    result.Position=0;e.Response=environment.CreateWebResourceResponse(result,200,"OK","Content-Type: "+type+"\r\nCache-Control: private, max-age=120");
+   }catch{e.Response=environment.CreateWebResourceResponse(new MemoryStream(),403,"Blocked","");}finally{d.Complete();}
+  };
   core.PermissionRequested+=(_,e)=>{e.State=e.Uri.StartsWith("https://layermesh.local/",StringComparison.Ordinal)&&e.PermissionKind==CoreWebView2PermissionKind.Camera&&MessageBox.Show(this,"Webcam für QR-Scanner freigeben?","Kamera",MessageBoxButtons.YesNo)==DialogResult.Yes?CoreWebView2PermissionState.Allow:CoreWebView2PermissionState.Deny;};
   core.WebMessageReceived+=async(_,e)=>{if(e.Source==Home)await Message(e.WebMessageAsJson);};
   await core.AddScriptToExecuteOnDocumentCreatedAsync(Resource("LayerMesh.desktop.js"));core.Navigate(Home);
@@ -154,6 +168,9 @@ sealed class MeshWindow:Form {
     case "disconnectCloud":generation++;CloseCamera();vendor=null;store.Put(VendorKey,"");await Callback("cloudDisconnected");await SyncVault(revoke:true);break;
     case "listCloudFiles":await Callback("filesResult",int.Parse(Arg(0)),(await RequireVendor().Files(int.Parse(Arg(0)))).ToJsonString());break;
     case "cloudFileDetail":await Callback("fileDetailResult",(await RequireVendor().Details(Arg(0))).ToJsonString());break;
+    case "openModelCatalog":Open(Arg(0)=="makerworld"?"https://makerworld.com/de":"https://www.makeronline.com/en");break;
+    case "controlPrint":await ControlPrint(Arg(0),Arg(1),Arg(2));break;
+    case "printerSetting":await PrinterSetting(Arg(0),Arg(1),Arg(2));break;
     case "prepareCloudPrint":await Print(Arg(0),Arg(1),J.A(JsonNode.Parse(Arg(2))),Arg(3)=="true");break;
     case "refreshPrintJobs":await Callback("printJobsResult",(await RequireVendor().Jobs()).ToJsonString());break;
     case "cloudCamera":await Camera(Arg(0));break;
@@ -173,18 +190,18 @@ sealed class MeshWindow:Form {
   if(account=="")return;await vaultLock.WaitAsync();var id=account;int g=generation;
   try{
    if(id=="")return;
-   var key=store.Get("vault_key_"+id);if(key==""){if(publish||revoke)await Notice("Für die gemeinsame Sitzung einmal bei Layer Mesh neu anmelden.");return;}
+   var key=store.Get("vault_key_"+id);if(key==""){await Callback("vendorSyncStatus","Gemeinsame Anmeldung: Schlüssel fehlt. Einmal bei Layer Mesh ab- und wieder anmelden.");if(publish||revoke)await Notice("Für die gemeinsame Sitzung einmal bei Layer Mesh neu anmelden.");return;}
    var remote=await api.GetVault();if(account!=id||g!=generation)return;
    int revision=J.N(remote,"revision",0);var known=store.Get("vault_revision_"+id);var local=store.Get("vendor_"+id);
    if(revoke||publish&&local!=""||revision==0&&local!=""){
-    var result=await api.PutVault(revision,revoke?null:VendorVault.Encrypt(id,key,local));if(account==id)store.Put("vault_revision_"+id,J.G(result,"revision"));return;
+    var result=await api.PutVault(revision,revoke?null:VendorVault.Encrypt(id,key,local));if(account==id){store.Put("vault_revision_"+id,J.G(result,"revision"));await Callback("vendorSyncStatus",revoke?"Gemeinsame Sitzung getrennt.":"Gemeinsame Sitzung verschlüsselt gespeichert.");}return;
    }
-   if(revision==0||revision.ToString()==known)return;
+   if(revision==0){await Callback("vendorSyncStatus","Keine Anycubic-Sitzung im Layer-Mesh-Konto gespeichert.");return;}if(revision.ToString()==known){await Callback("vendorSyncStatus",remote["envelope"]==null?"Gemeinsame Sitzung getrennt.":"Gemeinsame Sitzung synchronisiert.");return;}
    if(remote["envelope"]==null){store.Put("vendor_"+id,"");store.Put("vault_revision_"+id,revision.ToString());generation++;CloseCamera();vendor=null;await Callback("cloudDisconnected");return;}
    var raw=VendorVault.Decrypt(id,key,J.G(remote,"envelope"));var r=J.O(JsonNode.Parse(raw));
    if(J.G(r,"token").Length<20||!Regex.IsMatch(J.G(r,"app"),@"^[A-Za-z0-9]{32}$")||!Regex.IsMatch(J.G(r,"secret"),@"^[A-Za-z0-9]{32}$"))throw new Exception("Sitzungsdaten ungültig.");
-   store.Put("vendor_"+id,raw);store.Put("vault_revision_"+id,revision.ToString());generation++;CloseCamera();vendor=null;await RestoreVendor();
-  }catch{if(publish||revoke)await Notice("Gemeinsame Anycubic-Sitzung nicht bestätigt. Server oder Layer-Mesh-Anmeldung prüfen.");}finally{vaultLock.Release();}
+   store.Put("vendor_"+id,raw);store.Put("vault_revision_"+id,revision.ToString());generation++;CloseCamera();vendor=null;await Callback("vendorSyncStatus","Gemeinsame Sitzung übernommen; Anycubic wird geprüft.");await RestoreVendor();
+  }catch{if(account==id){await Callback("vendorSyncStatus","Gemeinsame Sitzung nicht abrufbar. Cloudflare-Worker, Internet oder Layer-Mesh-Anmeldung prüfen.");if(publish||revoke)await Notice("Gemeinsame Anycubic-Sitzung nicht bestätigt. Server oder Layer-Mesh-Anmeldung prüfen.");}}finally{vaultLock.Release();}
  }
  async Task RestoreVendor(){try{var raw=store.Get(VendorKey);if(raw=="")return;var j=J.O(JsonNode.Parse(raw));vendor=new Vendor(J.G(j,"app"),J.G(j,"secret"),J.G(j,"token"));await RefreshVendor();}catch{await Callback("cloudFailure","Gespeicherte Anycubic-Verbindung nicht verfügbar.");}}
  async Task ConnectVendor(string token,string app="",string secret=""){
@@ -205,6 +222,28 @@ sealed class MeshWindow:Form {
   b.Click+=async(_,_)=>{try{if(v.Source?.Host!="cloud-universe.anycubic.com")throw new Exception();var t=await v.CoreWebView2.ExecuteScriptAsync("localStorage.getItem('XX-Token')||''");token=JsonSerializer.Deserialize<string>(t)??"";if(token.Length<20||token.Length>10000||token.Any(char.IsWhiteSpace))throw new Exception();form.DialogResult=DialogResult.OK;form.Close();}catch{status.Text="Anmeldung vollständig abschließen, dann erneut übernehmen.";}};if(form.ShowDialog(this)==DialogResult.OK&&account==owner)await ConnectVendor(token);
  }
  async Task ConfigureVendor(){using var f=new Form{Text="Anycubic API-Verbindung",Width=500,Height=300,StartPosition=FormStartPosition.CenterParent};var l=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(16)};f.Controls.Add(l);TextBox Field(string text,bool password=false){l.Controls.Add(new Label{Text=text,AutoSize=true});var t=new TextBox{Width=420,UseSystemPasswordChar=password};l.Controls.Add(t);return t;}var a=Field("App-ID");var s=Field("App-Schlüssel",true);var t=Field("Web-Token",true);var b=new Button{Text="Verbinden",DialogResult=DialogResult.OK};l.Controls.Add(b);f.AcceptButton=b;if(f.ShowDialog(this)==DialogResult.OK){if(!Regex.IsMatch(a.Text,@"^[A-Za-z0-9]{32}$")||!Regex.IsMatch(s.Text,@"^[A-Za-z0-9]{32}$")||t.Text.Length<20||t.Text.Any(char.IsWhiteSpace))throw new Exception("API-Daten prüfen.");await ConnectVendor(t.Text,a.Text,s.Text);}}
+ async Task PrinterSetting(string printer,string project,string kind){
+  if(printing||!new[]{"fan","speed","light"}.Contains(kind))throw new Exception("Einstellung gerade nicht verfügbar.");
+  var c=RequireVendor();int g=generation;printing=true;
+  try{
+   var options=(await c.SettingChoices(printer,project,kind)).OfType<JsonObject>().ToList();if(g!=generation)return;
+   using var f=new Form{Text=(kind=="fan"?"Bauteillüfter":kind=="speed"?"Druckgeschwindigkeit":"Beleuchtung")+" (Beta)",Width=430,Height=210,StartPosition=FormStartPosition.CenterParent};
+   var l=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(16)};f.Controls.Add(l);
+   l.Controls.Add(new Label{Text="Einstellung auswählen und am Drucker überprüfen.",AutoSize=true});
+   var picker=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=360};foreach(var item in options)picker.Items.Add(J.G(item,"label"));l.Controls.Add(picker);
+   var btn=new Button{Text="Anwenden",AutoSize=true,DialogResult=DialogResult.OK,Enabled=false};picker.SelectedIndexChanged+=(_,_)=>btn.Enabled=picker.SelectedIndex>=0;l.Controls.Add(btn);
+   if(f.ShowDialog(this)!=DialogResult.OK||g!=generation||picker.SelectedIndex<0)return;
+   var selected=options[picker.SelectedIndex];if(MessageBox.Show(this,J.G(selected,"label")+" anwenden? Drucker und Material vor der Änderung prüfen.","Einstellung bestätigen",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes||g!=generation)return;
+   await c.ApplySetting(printer,project,kind,J.N(selected,"value"));if(g==generation){await Notice("Befehl gesendet. Tatsächlichen Druckerstatus prüfen.");await RefreshVendor();}
+  }finally{printing=false;}
+ }
+ async Task ControlPrint(string printer,string project,string action){
+  if(printing||!new[]{"pause","resume","stop"}.Contains(action))throw new Exception("Druckersteuerung gerade nicht verfügbar.");
+  var c=RequireVendor();int g=generation;
+  var label=action=="pause"?"Pausieren":action=="resume"?"Fortsetzen":"Abbrechen";
+  if(MessageBox.Show(this,label+"? "+(action=="stop"?"Der laufende Druck wird endgültig abgebrochen.":"Situation am Drucker prüfen."),"Drucksteuerung",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes||g!=generation||printing)return;
+  printing=true;try{await c.ControlPrint(printer,project,action);if(g==generation){await Notice("Befehl gesendet. Druckerstatus prüfen.");await RefreshVendor();}}finally{printing=false;}
+ }
  async Task Print(string printer,string file,JsonArray mapping,bool verified){
   if(!verified||printing||DateTime.UtcNow-lastPrint<TimeSpan.FromSeconds(30))throw new Exception("Druckdaten prüfen oder laufende Anfrage abwarten.");
   var c=RequireVendor();printing=true;int g=generation;try{
