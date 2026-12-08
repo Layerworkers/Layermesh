@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'windows/**'
+      - 'app/src/main/assets/index.html'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
 permissions:
@@ -15,6 +16,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Check desktop JavaScript
+        run: |
+          node --check windows/desktop.js
+          node --check windows/camera.js
       - name: Publish standalone Windows x64 executable
         run: dotnet publish windows/LayerMesh.csproj -c Release -r win-x64 --self-contained true -o out -p:DebugType=none -p:DebugSymbols=false
       - name: Name executable
