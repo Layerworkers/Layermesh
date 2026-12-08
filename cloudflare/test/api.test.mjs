@@ -186,3 +186,35 @@ test('account recovery page and current auth capability',async()=>{
  assert.equal((await r('my/vendor-vault','GET',undefined,a.session)).envelope,null);
  assert.equal((await r('my/vendor-vault','PUT',{revision:1,envelope},a.session)).status,409);
  });
+
+test('web workspace uses HttpOnly sessions, respects membership and blocks cross-origin requests',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const origin='https://test.example';
+ const w=(p,method='GET',data,cookie='',originHeader=origin,webHeader=true)=>worker.fetch(new Request(origin+'/app/api/'+p,{method,headers:{...(webHeader?{'X-Layer-Mesh-Web':'1'}:{}),Origin:originHeader,...(cookie?{Cookie:cookie}:{}),...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})}),env);
+ const page=await worker.fetch(new Request(origin+'/app'),env);assert.equal(page.status,200);assert.match(await page.text(),/Layer Mesh/);assert.match(page.headers.get('Content-Security-Policy'),/frame-ancestors 'none'/);
+ const script=await worker.fetch(new Request(origin+'/app/client.js'),env);assert.equal(script.status,200);new Function(await script.text());
+ const manifest=await worker.fetch(new Request(origin+'/app/manifest.webmanifest'),env);assert.equal((await manifest.json()).display,'standalone');
+ assert.equal((await w('me')).status,401);
+ const login=await w('register','POST',{name:'Web user',username:'web-user',verifier:'a'.repeat(64)});
+ assert.equal(login.status,201);const data=await login.json();assert.equal(data.session,undefined);assert.equal(data.user.admin,false);
+ const set=login.headers.get('Set-Cookie');assert.match(set,/HttpOnly/);assert.match(set,/Secure/);assert.match(set,/SameSite=Strict/);const cookie=set.split(';')[0];
+ assert.equal((await w('me','GET',undefined,cookie)).status,200);
+ assert.equal((await w('me','GET',undefined,cookie,origin,false)).status,403);
+ assert.equal((await w('my/live-scan','POST',{code:'FM-1',device:'web1'},cookie,'https://evil.example')).status,403);
+ assert.equal((await w('my/vendor-vault','GET',undefined,cookie)).status,404);
+ assert.equal((await w('admin/users','GET',undefined,cookie)).status,404);
+ assert.equal((await w('farms/'+a.farm.id+'/records/spools','GET',undefined,cookie)).status,404);
+ const inv=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const join=await w('register','POST',{name:'Friend',username:'friend',verifier:'b'.repeat(64),invite:inv.invite});
+ assert.equal(join.status,201);const friend=join.headers.get('Set-Cookie').split(';')[0];
+ const record='farms/'+a.farm.id+'/records/spools/roll1';
+ await r(record,'PUT',{revision:0,data:{name:'PLA',total:1000,remain:850}},a.session);
+ const list=await w('farms/'+a.farm.id+'/records/spools','GET',undefined,friend);
+ assert.equal((await list.json()).records[0].data.remain,850);
+ assert.equal((await w(record,'PUT',{revision:1,data:{name:'PLA',total:1000,remain:800}},friend)).status,200);
+ assert.equal((await r(record,'GET',undefined,a.session)).data.remain,800);
+ const logout=await w('logout','POST',undefined,friend);assert.equal(logout.status,200);assert.match(logout.headers.get('Set-Cookie'),/Max-Age=0/);
+ assert.equal((await w('me','GET',undefined,friend)).status,401);
+ const again=await w('password-login','POST',{username:'friend',verifier:'b'.repeat(64)});assert.equal(again.status,200);
+});
