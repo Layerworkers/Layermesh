@@ -149,3 +149,22 @@ test('account recovery page and current auth capability',async()=>{
  assert.equal((await r('my/inventory','PUT',{revision:1,data:{spools:[],printers:[],next:1}},b.session)).status,409);
  assert.equal((await r('my/inventory','GET',undefined,a.session)).inventory.printers.length,1);
  });
+
+ test('print file handoff is private, requires a known file and can be claimed once',async()=>{
+ const env=environment(),r=(p,m,b,t)=>request(env,p,m,b,t);
+ const a=await r('setup','POST',{name:'Admin',farm:'Farm'},env.SETUP_SECRET);
+ const second=await r('login','POST',{loginKey:a.loginKey});
+ const invite=await r('farms/'+a.farm.id+'/invites','POST',{role:'member'},a.session);
+ const other=await r('join','POST',{invite:invite.invite,name:'Other'});
+ assert.equal((await r('my/print-relay','POST',{action:'publish',files:[{id:'123',name:'cube.gcode'}]},a.session)).status,200);
+ assert.equal((await r('my/print-relay','GET',undefined,second.session)).files.length,1);
+ assert.equal((await r('my/print-relay','GET',undefined,other.session)).files.length,0);
+ assert.equal((await r('my/print-relay','POST',{action:'request',kind:'prepare',file:'999',printer:'456'},second.session)).status,409);
+ const sent=await r('my/print-relay','POST',{action:'request',kind:'prepare',file:'123',printer:'456'},second.session);
+ assert.equal(sent.status,200);assert.equal(sent.request.kind,'prepare');
+ const request=(await r('my/print-relay','GET',undefined,a.session)).request;
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:request.id},other.session)).claimed,false);
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:request.id},a.session)).claimed,true);
+ assert.equal((await r('my/print-relay','POST',{action:'ack',id:request.id},a.session)).claimed,false);
+ assert.equal((await r('my/print-relay','GET',undefined,a.session)).request,null);
+ });
