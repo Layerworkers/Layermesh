@@ -246,6 +246,34 @@ async function tutorials(req,db,user,p){
  const stepsJson=JSON.stringify(steps);if(encoder.encode(stepsJson).length>16000)fail(413,'Tutorial zu groß.');
  await exec(db,'INSERT INTO tutorials(id,title,steps,published,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,steps=excluded.steps,published=excluded.published,updated_at=excluded.updated_at',id,title,stepsJson,v.published===true?1:0,now());return json({ok:true});
 }
+async function liveScan(req,db,user){
+ if(!['GET','POST'].includes(req.method))fail(405,'Methode nicht erlaubt.');
+ let scan=null;
+ if(req.method==='POST'){
+  const v=await body(req),code=text(v.code,2000,'Scan-Code'),device=identifier(v.device);
+  const serial=typeof v.serial==='string'&&v.serial.length<=200?v.serial:'';
+  let spool=null;
+  if(v.spool&&typeof v.spool==='object'&&!Array.isArray(v.spool)){
+   spool={};
+   for(const k of ['id','brand','name','material','location'])if(typeof v.spool[k]==='string')spool[k]=v.spool[k].slice(0,200);
+   for(const k of ['remain','total'])if(typeof v.spool[k]==='number'&&Number.isFinite(v.spool[k])&&v.spool[k]>=0)spool[k]=v.spool[k];
+  }
+  scan={id:random('scan_'),device,code,serial,spool,createdAt:now()};
+ }
+ async function run(){
+  if(scan){
+   await exec(db,'INSERT INTO live_scans(user_id,payload,created_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET payload=excluded.payload,created_at=excluded.created_at',user.id,JSON.stringify(scan),scan.createdAt);
+   return json({scan},201);
+  }
+  const row=await one(db,'SELECT payload FROM live_scans WHERE user_id=? AND created_at>=?',user.id,now()-300000);
+  return json({scan:row?JSON.parse(row.payload):null});
+ }
+ try{return await run()}catch(e){
+  if(!/no such table.*live_scans/i.test(String(e?.message)))throw e;
+  await exec(db,'CREATE TABLE IF NOT EXISTS live_scans (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, payload TEXT NOT NULL, created_at INTEGER NOT NULL)');return run();
+ }
+}
+
 async function handle(req,env){
  const url=new URL(req.url),p=url.pathname.split('/').filter(Boolean),method=req.method,db=env.DB;
  if(method==='GET'&&url.pathname==='/')return setupPage();
@@ -281,6 +309,7 @@ async function handle(req,env){
    if(!changed(results[1]))fail(409,'Schlüssel wurde inzwischen geändert.');
    return json({loginKey:next,...await issue(db,user)});
  }
+ if(url.pathname==='/v1/my/live-scan')return liveScan(req,db,user);
  if(p[1]==='farms')return farmRoute(req,db,user,url,p);
  if(p[1]==='my'&&p[2]==='tickets')return ticketRoute(req,db,{...user,admin:0},[p[0],...p.slice(2)]);
  if(p[1]==='admin'){
