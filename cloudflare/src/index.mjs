@@ -174,6 +174,32 @@ async function recordRoute(req,db,user,url,parts){
  if(!changed(result))fail(409,'Datensatz wurde inzwischen geändert. Neu laden.');
  return json({id,revision:rev+1,deleted:!!deleted,updated_at:t},rev===0?201:200);
 }
+async function shareInventory(req,db,user,farm){
+ await member(db,farm,user,['owner']);
+ const v=await body(req);
+ if(v.confirm!==true||!Array.isArray(v.kinds)||!v.kinds.length||v.kinds.some(k=>!['spools','printers'].includes(k)))fail(400,'Freigabe bestätigen.');
+ const row=await one(db,'SELECT data FROM account_inventory WHERE user_id=?',user.id).catch(e=>{if(/no such table.*account_inventory/i.test(String(e?.message)))return null;throw e;});
+ if(!row)fail(409,'Noch keine persönliche Cloud-Sicherung vorhanden. Zuerst Bestand in der Handy-App sichern.');
+ const inv=JSON.parse(row.data),entries=[];
+ for(const kind of new Set(v.kinds)){
+  for(const item of inv[kind]||[]){
+   const source=kind==='spools'?item.id:(item.cloudId?'cloud:'+item.cloudId:item.localId?'local:'+item.localId:'name:'+item.name+'|'+item.type);
+   if(!source)continue;
+   const data={};for(const k of fields[kind])if(Object.hasOwn(item,k))data[k]=item[k];
+   if(kind==='spools'){data.localCode=item.id;delete data.tag;}
+   // No private spool tags, connection secrets or personal addresses shared.
+   if(kind==='printers'){delete data.slots;delete data.status;}
+   const id='import_'+await hash(user.id+':'+kind+':'+source);
+   entries.push({kind,id,data:clean(kind,data)});
+  }
+ }
+ let inserted=0;const t=now();
+ for(let i=0;i<entries.length;i+=40){
+  const res=await db.batch(entries.slice(i,i+40).map(x=>stmt(db,'INSERT OR IGNORE INTO records(farm_id,kind,id,data,revision,deleted,updated_at,updated_by) VALUES(?,?,?,?,1,0,?,?)',farm,x.kind,x.id,x.data,t,user.id)));
+  inserted+=res.reduce((n,x)=>n+changed(x),0);
+ }
+ return json({inserted,skipped:entries.length-inserted});
+}
 async function farmRoute(req,db,user,url,p){
  let method=req.method;
  if(p.length===2){
@@ -184,6 +210,7 @@ async function farmRoute(req,db,user,url,p){
     return json({id,name,role:'owner'},201);
   }
  }
+ if(p.length===4&&p[3]==='import-inventory'&&method==='POST')return shareInventory(req,db,user,p[2]);
  if(p[3]==='records')return recordRoute(req,db,user,url,p);
  let farm=p[2];if(!farm)fail(404,'Farm fehlt.');
  if(p[3]==='members'&&method==='GET'){
