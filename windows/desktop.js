@@ -28,7 +28,7 @@
  writeNfc:()=>notify('NFC-Tags bitte mit dem Handy beschreiben.'),
  positionCamera:(...args)=>send('positionCamera',...args),
  };
- for(const name of ['loginCloud','configureCloud','refreshCloud','disconnectCloud','openCloud','openOfficialApp','openCamera','cloudCamera','closeCloudCamera','listCloudFiles','cloudFileDetail','prepareCloudPrint','controlPrint','openModelCatalog','refreshPrintJobs','openUpdates','openBuilds','checkUpdates','openMeshAdmin','saveFile','savePng','configureLocal','pollLocal','removeLocal','chooseBackup'])bridge[name]=(...args)=>send(name,...args);
+ for(const name of ['loginCloud','configureCloud','refreshCloud','disconnectCloud','openCloud','openOfficialApp','openCamera','cloudCamera','closeCloudCamera','listCloudFiles','cloudFileDetail','prepareCloudPrint','controlPrint','printerSetting','openModelCatalog','refreshPrintJobs','openUpdates','openBuilds','checkUpdates','openMeshAdmin','saveFile','savePng','configureLocal','pollLocal','removeLocal','chooseBackup'])bridge[name]=(...args)=>send(name,...args);
  window.FarmAndroid=bridge;
  window.desktopAccount=(id)=>{
   if(id===account)return;
