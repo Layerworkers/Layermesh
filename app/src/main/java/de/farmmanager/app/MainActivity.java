@@ -90,7 +90,7 @@ public class MainActivity extends Activity {
       }
     }catch(Exception e){notice("NFC: "+(e.getMessage()==null?"Tag erneut anhalten.":e.getMessage()));}
  }
- @Override protected void onPause(){foreground=false;cloudTimer.removeCallbacks(poll);stopNfc();if(cameraViewer!=null)cameraViewer.dismiss();super.onPause();}
+ @Override protected void onPause(){foreground=false;PrintWatchService.appVisible=false;cloudTimer.removeCallbacks(poll);stopNfc();if(cameraViewer!=null)cameraViewer.dismiss();super.onPause();}
  @Override public void onBackPressed(){if(cameraViewer!=null){if(!cameraViewer.back())cameraViewer.dismiss();return;}js("if(document.querySelector('dialog').open){document.querySelector('dialog').close()}else{go('dashboard')}");}
  @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(requestCode==BACKUP_PICK){if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null)readBackup(data.getData());return;}if(requestCode==SCAN){if(resultCode==RESULT_OK&&data!=null){String result=data.getStringExtra("code");if(result!=null&&!result.isEmpty())scanned(result,"");}else if(data!=null&&data.getStringExtra("error")!=null)notice(data.getStringExtra("error"));return;}IntentResult q=IntentIntegrator.parseActivityResult(requestCode,resultCode,data);if(q!=null){if(q.getContents()!=null)scanned(q.getContents(),"");return;}if(requestCode==PICK&&chooser!=null){chooser.onReceiveValue(resultCode==RESULT_OK&&data!=null&&data.getData()!=null?new Uri[]{data.getData()}:null);chooser=null;}if(requestCode==SAVE){byte[] b=pendingExport;pendingExport=null;if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null&&b!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException();out.write(b);notice("Datei gespeichert.");}catch(Exception e){notice("Datei konnte nicht gespeichert werden.");}}}}
 
@@ -129,14 +129,14 @@ public class MainActivity extends Activity {
  void official(){try{Intent i=getPackageManager().getLaunchIntentForPackage("ac.cloud.com");if(i!=null){startActivity(i);return;}}catch(Exception ignored){}external("https://play.google.com/store/apps/details?id=ac.cloud.com");}
  android.widget.EditText field(android.widget.LinearLayout box,String hint,boolean secret){android.widget.EditText e=new android.widget.EditText(this);e.setHint(hint);e.setSingleLine(true);e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(secret?android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));e.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);box.addView(e);return e;}
  void configure(){android.widget.LinearLayout box=new android.widget.LinearLayout(this);box.setOrientation(1);box.setPadding(35,12,35,12);android.widget.TextView help=new android.widget.TextView(this);help.setText("Nur autorisierte API-Daten, kein Kontopasswort. Verschlüsselte Speicherung auf diesem Gerät.");box.addView(help);android.widget.EditText a=field(box,"App-ID",false),b=field(box,"App-Schlüssel",true),t=field(box,"Web-Token",true);AlertDialog d=new AlertDialog.Builder(this).setTitle("Cloud-Entwicklermodus").setView(box).setNegativeButton("Abbrechen",null).setPositiveButton("Verbinden",null).create();d.setOnShowListener(v->{d.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{String aa=a.getText().toString().trim(),bb=b.getText().toString().trim(),tt=t.getText().toString().trim();if(!aa.matches("[A-Za-z0-9]{32}")||!bb.matches("[A-Za-z0-9]{32}")||tt.length()<20||tt.length()>10000||tt.matches("(?s).*\\s.*")){t.setError("API-Daten prüfen");return;}cloud=new CloudReader(aa,bb,tt);saveManualSession(aa,bb,tt);generation++;busy=false;a.setText("");b.setText("");t.setText("");d.dismiss();refresh(true);});});d.show();}
- void refresh(boolean verify){if(cloud==null){restoreSession(true);return;}if(busy)return;busy=true;CloudReader c=cloud;int g=generation;js("cloudLoading()");new Thread(()->{try{org.json.JSONArray rows=c.read(verify);runOnUiThread(()->{if(g!=generation)return;busy=false;js("cloudResult("+JSONObject.quote(rows.toString())+")");scheduleCloud();pollJobs();});}catch(Exception e){runOnUiThread(()->{if(g!=generation)return;busy=false;js("cloudFailure("+JSONObject.quote("Anycubic nicht erreichbar oder Sitzung abgelaufen. Erneut aktualisieren oder anmelden.")+")");});}},"FarmCloud").start();}
+ void refresh(boolean verify){if(cloud==null){restoreSession(true);return;}if(busy)return;busy=true;CloudReader c=cloud;int g=generation;js("cloudLoading()");new Thread(()->{try{org.json.JSONArray rows=c.read(verify);runOnUiThread(()->{if(g!=generation)return;busy=false;js("cloudResult("+JSONObject.quote(rows.toString())+")");scheduleCloud();pollJobs();if(foreground)PrintWatchService.start(MainActivity.this);});}catch(Exception e){runOnUiThread(()->{if(g!=generation)return;busy=false;js("cloudFailure("+JSONObject.quote("Anycubic nicht erreichbar oder Sitzung abgelaufen. Erneut aktualisieren oder anmelden.")+")");});}},"FarmCloud").start();}
 
  private CloudCameraViewer cameraViewer;
  private Dialog loginDialog; private WebView loginWeb;
  private final android.os.Handler cloudTimer=new android.os.Handler(android.os.Looper.getMainLooper());
  private volatile boolean foreground;
- private final Runnable poll=new Runnable(){public void run(){if(foreground&&cloud!=null){refresh(false);cloudTimer.postDelayed(this,60000);}}};
- private void scheduleCloud(){cloudTimer.removeCallbacks(poll);if(foreground&&cloud!=null)cloudTimer.postDelayed(poll,60000);}
+ private final Runnable poll=new Runnable(){public void run(){if(foreground&&cloud!=null){refresh(false);cloudTimer.postDelayed(this,30000);}}};
+ private void scheduleCloud(){cloudTimer.removeCallbacks(poll);if(foreground&&cloud!=null)cloudTimer.postDelayed(poll,30000);}
  private boolean vendorUrl(Uri u){String h=u.getHost();return "https".equals(u.getScheme())&&u.getUserInfo()==null&&("cloud-universe.anycubic.com".equals(h)||"uc.makeronline.com".equals(h)||"makeronline.com".equals(h)||"www.makeronline.com".equals(h));}
  private void loginCloud(){
   if(loginDialog!=null)return;
@@ -166,7 +166,7 @@ public class MainActivity extends Activity {
  private String vaultRecordKey(String id){return "vendor_"+id;}
  private String vaultKey(String id){return "vault_key_"+id;}
  private String vaultRevisionKey(String id){return "vault_revision_"+id;}
- private void clearVendorUi(){generation++;busy=false;cloud=null;cloudTimer.removeCallbacks(poll);if(cameraViewer!=null)cameraViewer.dismiss();PrintMonitor.reset(MainActivity.this);js("cloudDisconnected()");}
+ private void clearVendorUi(){PrintWatchService.stop(this);generation++;busy=false;cloud=null;cloudTimer.removeCallbacks(poll);if(cameraViewer!=null)cameraViewer.dismiss();PrintMonitor.reset(MainActivity.this);js("cloudDisconnected()");}
  private void switchVendorAccount(String id)throws Exception{
   if(id.equals(vendorAccount))return;
   String old=vendorAccount;String legacy=secrets.get("anycubic");
@@ -221,7 +221,7 @@ public class MainActivity extends Activity {
         runOnUiThread(()->{if(g!=generation)return;cloud=c;busy=false;
           if(store)try{JSONObject record=c.sessionRecord("browser");PrintMonitor.reset(MainActivity.this);storeVendorRecord(record.toString());android.webkit.CookieManager.getInstance().flush();}
           catch(Exception e){notice("Anmeldung konnte nicht dauerhaft gespeichert werden.");}
-          js("cloudResult("+JSONObject.quote(rows.toString())+")");scheduleCloud();pollJobs();
+          js("cloudResult("+JSONObject.quote(rows.toString())+")");scheduleCloud();pollJobs();if(foreground)PrintWatchService.start(MainActivity.this);
         });
       }catch(Exception e){runOnUiThread(()->{if(g!=generation)return;busy=false;js("cloudFailure("+JSONObject.quote("Anycubic-Anmeldung oder Verbindung fehlgeschlagen. Gespeicherte Daten bleiben erhalten.")+")");});}
     },"FarmLogin").start();
@@ -254,8 +254,8 @@ public class MainActivity extends Activity {
   new Thread(()->{try{JSONObject session=c.openCamera(id);runOnUiThread(()->{if(g==generation&&viewer.active())viewer.start(session);});}
    catch(Exception e){String msg=e instanceof IOException?e.getMessage():"Kamerasitzung konnte nicht angefordert werden.";runOnUiThread(()->viewer.error(msg==null?"Keine Kamera-Sitzung.":msg));}},"FarmCamera").start();
  }
-  @Override protected void onResume(){super.onResume();foreground=true;scheduleCloud();if(pageReady)enableNfc(false);}
- @Override protected void onDestroy(){if(thermal!=null)thermal.close();foreground=false;cloudTimer.removeCallbacksAndMessages(null);generation++;if(nfcReceiver!=null)try{unregisterReceiver(nfcReceiver);}catch(Exception ignored){}if(cameraViewer!=null)cameraViewer.dismiss();if(loginDialog!=null)loginDialog.dismiss();localExecutor.shutdownNow();super.onDestroy();}
+  @Override protected void onResume(){super.onResume();foreground=true;PrintWatchService.appVisible=true;if(cloud!=null){refresh(false);PrintWatchService.start(this);}scheduleCloud();if(pageReady)enableNfc(false);}
+ @Override protected void onDestroy(){if(thermal!=null)thermal.close();foreground=false;PrintWatchService.appVisible=false;cloudTimer.removeCallbacksAndMessages(null);generation++;if(nfcReceiver!=null)try{unregisterReceiver(nfcReceiver);}catch(Exception ignored){}if(cameraViewer!=null)cameraViewer.dismiss();if(loginDialog!=null)loginDialog.dismiss();localExecutor.shutdownNow();super.onDestroy();}
 
  private final java.util.concurrent.ExecutorService localExecutor=java.util.concurrent.Executors.newFixedThreadPool(3);
  private final Set<String> localBusy=new HashSet<>();
@@ -311,8 +311,8 @@ public class MainActivity extends Activity {
       runOnUiThread(()->{
         checkingUpdate=false;
         if(release==null){new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Release-Prüfung fehlgeschlagen: "+(failure==null?"Unbekannter Fehler":failure)).setNegativeButton("Schließen",null).setPositiveButton("Releases öffnen",(d,w)->external("https://github.com/Layerworkers/LayerMesh/releases")).show();return;}
-        if(ReleaseInfo.newer(release.version,"1.0.16"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
-        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.16\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
+        if(ReleaseInfo.newer(release.version,"1.0.18"))new AlertDialog.Builder(this).setTitle("Update verfügbar").setMessage("Version "+release.version+" ist verfügbar. Android prüft die APK-Signatur bei der Installation.").setNegativeButton("Später",null).setPositiveButton("APK herunterladen",(d,w)->external(release.apk)).show();
+        else new AlertDialog.Builder(this).setTitle("App-Updates").setMessage("Installiert: 1.0.18\nVeröffentlicht: "+release.version+"\nKein neueres Update verfügbar.").setPositiveButton("OK",null).show();
       });
     },"FarmUpdates").start();
  }
@@ -382,12 +382,12 @@ public class MainActivity extends Activity {
     }catch(Exception e){runOnUiThread(()->{jobsBusy=false;if(g==generation)js("printJobsError()");});}},"FarmJobs").start();
  }
  private void enablePrintNotifications(boolean value){
-    if(!value){PrintMonitor.setEnabled(this,false);js("notificationState(false)");return;}
+    if(!value){PrintWatchService.stop(this);PrintMonitor.setEnabled(this,false);js("notificationState(false)");return;}
     if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED){
       requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},88);return;
     }
     if(!PrintMonitor.permitted(this)){notice("Benachrichtigungen in den Android-App-Einstellungen erlauben.");js("notificationState(false)");return;}
-    PrintMonitor.setEnabled(this,true);js("notificationState(true)");pollJobs();
+    PrintMonitor.setEnabled(this,true);PrintWatchService.start(this);js("notificationState(true)");pollJobs();
  }
  @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){
     super.onRequestPermissionsResult(code,p,grants);if(code==ThermalPrinter.PERMISSION){thermal.permissionResult();return;}
@@ -552,7 +552,7 @@ public class MainActivity extends Activity {
  });}
  @JavascriptInterface public void configureCloud(){runOnUiThread(MainActivity.this::configure);}
  @JavascriptInterface public void refreshCloud(){runOnUiThread(()->refresh(false));}
- @JavascriptInterface public void disconnectCloud(){runOnUiThread(()->{generation++;busy=false;cloud=null;String id=vendorAccount;secrets.remove("anycubic");secrets.remove(vaultRecordKey(id));meshExecutor.execute(()->{if(id.equals(vendorAccount))syncVendorVault(false,true);});PrintMonitor.reset(MainActivity.this);cloudTimer.removeCallbacks(poll);if(cameraViewer!=null)cameraViewer.dismiss();android.webkit.CookieManager.getInstance().removeAllCookies(null);android.webkit.WebStorage.getInstance().deleteOrigin("https://cloud-universe.anycubic.com");android.webkit.WebStorage.getInstance().deleteOrigin("https://uc.makeronline.com");js("cloudDisconnected()");});}
+ @JavascriptInterface public void disconnectCloud(){runOnUiThread(()->{PrintWatchService.stop(MainActivity.this);generation++;busy=false;cloud=null;String id=vendorAccount;secrets.remove("anycubic");secrets.remove(vaultRecordKey(id));meshExecutor.execute(()->{if(id.equals(vendorAccount))syncVendorVault(false,true);});PrintMonitor.reset(MainActivity.this);cloudTimer.removeCallbacks(poll);if(cameraViewer!=null)cameraViewer.dismiss();android.webkit.CookieManager.getInstance().removeAllCookies(null);android.webkit.WebStorage.getInstance().deleteOrigin("https://cloud-universe.anycubic.com");android.webkit.WebStorage.getInstance().deleteOrigin("https://uc.makeronline.com");js("cloudDisconnected()");});}
  @JavascriptInterface public void openOfficialApp(){runOnUiThread(MainActivity.this::official);}
  @JavascriptInterface public void openCloud(){runOnUiThread(()->external("https://cloud-universe.anycubic.com/"));}
  @JavascriptInterface public void openCamera(String url){runOnUiThread(()->{try{Uri u=Uri.parse(url);if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null)throw new IllegalArgumentException();new AlertDialog.Builder(MainActivity.this).setTitle("Kameralink öffnen").setMessage(u.getHost()+" – externe App").setNegativeButton("Abbrechen",null).setPositiveButton("Öffnen",(d,w)->external(url)).show();}catch(Exception e){notice("Gültige HTTPS-Adresse erforderlich.");}});}
