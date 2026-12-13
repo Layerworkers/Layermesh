@@ -79,6 +79,7 @@ sealed class MeshApi:IDisposable {
    case "writeInventory":return await Call("my/inventory","PUT",d);
    case "liveScan":return await Call("my/live-scan");
    case "sendScan":return await Call("my/live-scan","POST",d);
+   case "printerLive":return await Call("my/printer-live","POST",d);
    case "printRelay":return await Call("my/print-relay");
    case "writePrintRelay":return await Call("my/print-relay","POST",d);
    case "createFarm":return await Call("farms","POST",Copy("name"));
