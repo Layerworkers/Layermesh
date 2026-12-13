@@ -84,3 +84,17 @@ assert.equal(vm.runInContext("currentControlJob({cloudId:'123'},{online:1,busy:1
 controlContext.printJobsAt=Date.now()-120000;assert.equal(vm.runInContext("currentControlJob({cloudId:'123'},{online:1,busy:2})",controlContext),null);
 assert(h.includes("library:modelLibrary"));assert(h.includes("openLibraryFile"));assert(h.includes("libraryPreview"));
 console.log('Active print job ownership, stale control state and model library wiring passed');
+
+const aceCtx=vm.createContext({state:{spools:[],printers:[]},meshUser:{id:'test'}});
+vm.runInContext(section('function aceCandidateOrder(','function assignSlotManual('),aceCtx);
+aceCtx.r={tagRead:true,material:'PLA',brand:'Anycubic',color:'#242424',remainingPercent:70};
+aceCtx.spools=[{id:'FM-1',brand:'Anycubic',material:'PLA',color:'#242424',total:1000,remain:100},{id:'FM-2',brand:'Anycubic',material:'PLA',color:'#242424',total:1000,remain:680},{id:'FM-3',brand:'Anycubic',material:'PETG',color:'#242424',total:1000,remain:700}];
+assert.equal(vm.runInContext('aceAutoCandidate(r,spools,new Set()).id',aceCtx),'FM-2');
+assert.equal(vm.runInContext('aceEstimate(r,spools[1])',aceCtx),700);
+assert.equal(vm.runInContext('aceAutoCandidate({...r,remainingPercent:0},spools,new Set())',aceCtx),null);
+assert.equal(vm.runInContext('aceAutoCandidate({...r,remainingPercent:undefined},spools,new Set())',aceCtx),null);
+assert.equal(vm.runInContext("aceAutoCandidate(r,spools,new Set(['FM-2']))",aceCtx),null);
+assert.equal(vm.runInContext("aceAutoCandidate(r,[...spools,{...spools[1],id:'FM-4',remain:681}],new Set())",aceCtx),null);
+assert.equal(aceCtx.spools[1].remain,680);
+assert(h.includes('if(aceScanTarget&&handleAceNfc(code,serial))return;'));
+console.log('ACE estimate, generation fallback, ambiguous and duplicate candidates, NFC target routing passed');
